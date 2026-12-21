@@ -32,6 +32,10 @@ jobs:
         run: npm ci
         working-directory: ui
 
+      - name: Compilar a interface
+        run: npm run build
+        working-directory: ui
+
       # O Windows precisa de icon.ico; geramo-lo a partir do icon.png existente
       - name: Gerar ícones (inclui .ico)
         run: |
@@ -46,6 +50,7 @@ jobs:
           const p='src-tauri/tauri.conf.json';
           const c=JSON.parse(fs.readFileSync(p,'utf8'));
           c.bundle.icon=['icons/32x32.png','icons/128x128.png','icons/128x128@2x.png','icons/icon.icns','icons/icon.ico'];
+          c.build.beforeBuildCommand='';
           fs.writeFileSync(p,JSON.stringify(c,null,2));
           "
 
