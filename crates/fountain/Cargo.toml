@@ -1,0 +1,8 @@
+[package]
+name = "fountain"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+domain = { path = "../domain" }
+thiserror.workspace = true

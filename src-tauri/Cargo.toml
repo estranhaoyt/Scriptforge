@@ -1,0 +1,16 @@
+[package]
+name = "scriptforge-desktop"
+version = "0.0.1"
+edition = "2021"
+
+# Workspace próprio: assim `cargo test --workspace` na raiz não exige as bibliotecas do webview.
+[workspace]
+
+[dependencies]
+tauri = { version = "2", features = [] }
+app-core = { path = "../crates/app-core" }
+persist-fs = { path = "../crates/persist-fs" }
+store = { path = "../crates/store" }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }

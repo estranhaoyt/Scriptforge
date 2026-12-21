@@ -1,0 +1,10 @@
+[package]
+name = "dev-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+app-core = { path = "../app-core" }
+persist-fs = { path = "../persist-fs" }
+store = { path = "../store" }
+tiny_http.workspace = true

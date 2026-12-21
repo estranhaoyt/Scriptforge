@@ -1,0 +1,16 @@
+[package]
+name = "app-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+domain = { path = "../domain" }
+store = { path = "../store" }
+fountain = { path = "../fountain" }
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+
+[dev-dependencies]
+persist-fs = { path = "../persist-fs" }
+tempfile.workspace = true
