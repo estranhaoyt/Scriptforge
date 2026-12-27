@@ -27,7 +27,7 @@ fn save_reopen_gives_same_state_including_undo_effects() {
             mime: "image/png".into(),
         },
         Command::AddToGallery {
-            character: id(1),
+            owner: id(1),
             media: id(2),
             section: GallerySection::Expressions,
         },

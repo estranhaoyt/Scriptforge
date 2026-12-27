@@ -358,6 +358,7 @@ name = "store"
 version = "0.0.1"
 dependencies = [
  "domain",
+ "serde_json",
  "thiserror",
 ]
 

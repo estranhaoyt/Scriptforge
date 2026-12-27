@@ -2,18 +2,21 @@
   import { tick } from 'svelte';
   import { project, newId } from '../lib/project.svelte';
   import { nav } from '../lib/nav.svelte';
-  import { assetUrl, fileToBase64 } from '../lib/backend';
-  import { sectionLabel, sections } from '../lib/labels';
-  import type { Backlink, Character, GallerySection, Id } from '../lib/types';
+  import { assetUrl } from '../lib/backend';
+  import { sections } from '../lib/labels';
+  import Gallery from './Gallery.svelte';
+  import AppearsIn from './AppearsIn.svelte';
+  import Tags from './Tags.svelte';
+  import TagFilter from './TagFilter.svelte';
+  import { hasAllTags } from '../lib/tags';
+  import type { Character } from '../lib/types';
 
   let search = $state('');
+  let tagSel = $state<string[]>([]);
   let nameInput = $state<HTMLInputElement>();
-  let lightbox = $state<string | null>(null);
-  let dragOver = $state<string | null>(null);
-  let links = $state<Backlink[]>([]);
 
   const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  const list = $derived(project.characters.filter((c) => !search || plain((c.entity as Character).name).includes(plain(search))));
+  const list = $derived(project.characters.filter((c) => hasAllTags(c.tags, tagSel) && (!search || plain((c.entity as Character).name).includes(plain(search)))));
   const current = $derived(nav.characterId ? project.byId.get(nav.characterId) : undefined);
   const ch = $derived(current && !current.deleted && current.entity.entity === 'character' ? current.entity : null);
 
@@ -38,28 +41,6 @@
   $effect(() => {
     arc = mArc;
   });
-
-  // "Aparece em": índice derivado pelo Rust, atualizado sempre que o projeto muda.
-  let token = 0;
-  $effect(() => {
-    const id = nav.characterId;
-    void project.snap;
-    const mine = ++token;
-    if (!id) {
-      links = [];
-      return;
-    }
-    project.backlinks(id).then((l) => mine === token && (links = l.filter((b) => b.place === 'script')));
-  });
-
-  const appearances = $derived(
-    links.map((l) => {
-      const s = project.script(l.source);
-      const u = s?.script.units.find((x) => x.id === l.unit);
-      return s && u ? { script: s, unit: u } : null;
-    }).filter((x): x is NonNullable<typeof x> => x !== null),
-  );
-  const scenes = $derived([...new Map(appearances.map((a) => [a.unit.id, a])).values()]);
 
   async function create() {
     const id = newId();
@@ -97,33 +78,6 @@
     }
   }
 
-  async function addImages(files: FileList | File[], section: GallerySection) {
-    if (!nav.characterId || !ch) return;
-    const inGallery = new Set(ch.gallery.map((g) => g.media));
-    const cmds: Record<string, unknown>[] = [];
-    let skipped = 0;
-    for (const f of Array.from(files)) {
-      if (!f.type.startsWith('image/')) {
-        skipped++;
-        continue;
-      }
-      const r = await project.send<{ media: Id }>({
-        op: 'import_asset',
-        name: f.name,
-        mime: f.type,
-        data_b64: await fileToBase64(f),
-      });
-      if (!r.ok || !r.data) return;
-      if (inGallery.has(r.data.media)) continue;
-      inGallery.add(r.data.media);
-      cmds.push({ cmd: 'add_to_gallery', character: nav.characterId, media: r.data.media, section });
-    }
-    if (cmds.length) await project.transaction(cmds as never);
-    if (skipped) project.notify(`${skipped} ficheiro(s) ignorado(s): só são aceites imagens.`);
-  }
-
-  const itemsIn = (section: GallerySection) =>
-    (ch?.gallery ?? []).filter((g) => JSON.stringify(g.section) === JSON.stringify(section));
 </script>
 
 <div class="two-col">
@@ -132,6 +86,7 @@
       <input type="search" placeholder="Procurar personagens" bind:value={search} />
       <button class="btn primary" onclick={create}>Nova</button>
     </div>
+    <TagFilter kinds={['character']} bind:selected={tagSel} />
     <ul class="entity-list">
       {#each list as c (c.id)}
         {@const e = c.entity as Character}
@@ -146,7 +101,7 @@
           </button>
         </li>
       {:else}
-        <li class="muted pad">{search ? 'Nenhuma personagem encontrada.' : 'Ainda não há personagens. Cria a primeira ou escreve @nome no guião.'}</li>
+        <li class="muted pad">{search || tagSel.length ? 'Nenhuma personagem encontrada.' : 'Ainda não há personagens. Cria a primeira ou escreve @nome no guião.'}</li>
       {/each}
     </ul>
   </aside>
@@ -169,65 +124,10 @@
         </label>
       </div>
 
-      <div class="appears">
-        <h3>Aparece em</h3>
-        {#if scenes.length}
-          <div class="tags">
-            {#each scenes as a}
-              <button class="chip" onclick={() => nav.openScene(a.script.id, a.unit.id)}>{a.script.script.name} › {a.unit.title}</button>
-            {/each}
-          </div>
-        {:else}
-          <p class="muted">Ainda não foi mencionada em nenhum guião.</p>
-        {/if}
-      </div>
+      <Tags id={nav.characterId!} />
+      <AppearsIn id={nav.characterId} />
 
-      <div class="gallery">
-        {#each sections as sec}
-          {@const items = itemsIn(sec)}
-          <div
-            class="gallery-section"
-            class:over={dragOver === sec}
-            role="group"
-            aria-label={sectionLabel[sec]}
-            ondragover={(e) => {
-              e.preventDefault();
-              dragOver = sec;
-            }}
-            ondragleave={() => (dragOver = null)}
-            ondrop={(e) => {
-              e.preventDefault();
-              dragOver = null;
-              if (e.dataTransfer?.files.length) addImages(e.dataTransfer.files, sec);
-            }}
-          >
-            <div class="gallery-head">
-              <h3>{sectionLabel[sec]} <span class="count">{items.length}</span></h3>
-              <label class="btn ghost small">
-                + Imagens
-                <input type="file" accept="image/*" multiple hidden onchange={(e) => { if (e.currentTarget.files) addImages(e.currentTarget.files, sec); e.currentTarget.value = ''; }} />
-              </label>
-            </div>
-            {#if items.length}
-              <div class="grid">
-                {#each items as g (g.media)}
-                  {@const m = project.media(g.media)}
-                  {#if m}
-                    <figure class="thumb">
-                      <button class="img-btn" onclick={() => (lightbox = m.hash)} aria-label={`Ver ${m.name}`}>
-                        <img src={assetUrl(m.hash)} alt={m.name} loading="lazy" />
-                      </button>
-                      <button class="remove" title="Remover da galeria" aria-label="Remover" onclick={() => project.dispatch({ cmd: 'remove_from_gallery', character: nav.characterId!, media: g.media })}>×</button>
-                    </figure>
-                  {/if}
-                {/each}
-              </div>
-            {:else}
-              <p class="drop-hint">Arrasta imagens para aqui</p>
-            {/if}
-          </div>
-        {/each}
-      </div>
+      <Gallery owner={nav.characterId!} gallery={ch.gallery} {sections} />
     {:else}
       <div class="empty-state">
         <h2>Personagens</h2>
@@ -237,10 +137,3 @@
     {/if}
   </section>
 </div>
-
-{#if lightbox}
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="lightbox" onclick={() => (lightbox = null)}>
-    <img src={assetUrl(lightbox)} alt="" />
-  </div>
-{/if}

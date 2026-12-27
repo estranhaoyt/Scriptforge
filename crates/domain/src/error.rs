@@ -11,6 +11,8 @@ pub enum DomainError {
     WrongKind { id: Id, expected: EntityKind },
     #[error("o id {0} já existe")]
     Duplicate(Id),
+    #[error("a entidade {0} não está no lixo")]
+    NotInTrash(Id),
     #[error("o nome não pode estar vazio")]
     EmptyName,
     #[error("o tipo de bloco \"{0}\" não existe neste perfil de guião")]
@@ -19,6 +21,12 @@ pub enum DomainError {
     UnitNotFound(Id),
     #[error("o nó {0} não existe no mapa")]
     NodeNotFound(Id),
+    #[error("só se pode pôr imagens nos slides: {0} não é uma imagem")]
+    NotAnImage(Id),
+    #[error("máximo de {0} etiquetas por item")]
+    TooManyTags(usize),
+    #[error("o grupo {0} não existe no mapa")]
+    GroupNotFound(Id),
     #[error("o nó {0} não é um nó livre")]
     NotFreeNode(Id),
     #[error("o media {0} não está na galeria")]

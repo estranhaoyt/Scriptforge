@@ -1,9 +1,10 @@
 <script lang="ts">
   import Editor from './Editor.svelte';
+  import { tick, untrack } from 'svelte';
   import { project, newId } from '../lib/project.svelte';
   import { nav } from '../lib/nav.svelte';
   import { scriptKindLabel, unitLabelPlural } from '../lib/labels';
-  import type { Block, ScriptKind } from '../lib/types';
+  import type { Id, ScriptKind } from '../lib/types';
 
   let creating = $state(false);
   let newName = $state('');
@@ -11,7 +12,6 @@
 
   const sc = $derived(project.script(nav.scriptId));
   const profile = $derived(sc ? project.profileOf(sc.script.kind) : undefined);
-  const unit = $derived(sc?.script.units.find((u) => u.id === nav.unitId) ?? null);
   const unitLabel = $derived(profile?.unit_label ?? 'Cena');
   const canExport = $derived(sc ? sc.script.kind === 'film' || sc.script.kind === 'series' : false);
 
@@ -19,14 +19,27 @@
   $effect(() => {
     if (!project.script(nav.scriptId)) nav.scriptId = project.scripts[0]?.id ?? null;
   });
+  // Pedidos de navegação de fora (ex.: "Aparece em" nas personagens) rolam até à cena.
   $effect(() => {
-    if (sc && !sc.script.units.some((u) => u.id === nav.unitId)) nav.unitId = sc.script.units[0]?.id ?? null;
+    const target = nav.unitId;
+    if (target && editorRef) {
+      untrack(() => editorRef?.scrollToScene(target));
+      nav.unitId = null;
+    }
   });
 
-  let title = $state('');
-  const mTitle = $derived(unit?.title ?? '');
+  let editorRef = $state<ReturnType<typeof Editor>>();
+  let currentUid = $state<Id | null>(null);
+
+  // Um guião nunca fica sem cenas: o editor contínuo precisa de pelo menos um título.
+  let seeding = false;
   $effect(() => {
-    title = mTitle;
+    if (sc && sc.script.units.length === 0 && !seeding) {
+      seeding = true;
+      project
+        .dispatch({ cmd: 'set_units', script: sc.id, units: [{ id: newId(), title: `${unitLabel} 1`, blocks: [] }] })
+        .finally(() => (seeding = false));
+    }
   });
 
   async function createScript(e: Event) {
@@ -48,32 +61,30 @@
     }
   }
 
-  async function addUnit() {
+  async function removeUnit(uid: Id, title: string) {
+    if (!sc || sc.script.units.length < 2) return;
+    if (!confirm(`Apagar “${title || 'Sem título'}” e o seu conteúdo? Podes desfazer com Ctrl+Z.`)) return;
+    editorRef?.removeScene(uid);
+    project.notify(`“${title || 'Sem título'}” apagada`, true);
+  }
+
+  async function renameScript(input: HTMLInputElement) {
     if (!sc) return;
-    const id = newId();
-    const n = sc.script.units.length + 1;
-    const r = await project.dispatch({ cmd: 'add_unit', script: sc.id, unit: id, title: `${unitLabel} ${n}` });
-    if (r.ok) nav.unitId = id;
+    const v = input.value.trim();
+    if (!v || v === sc.script.name) return void (input.value = sc.script.name);
+    await project.dispatch({ cmd: 'rename', id: sc.id, name: v });
   }
 
-  async function removeUnit() {
-    if (!sc || !unit) return;
-    if (!confirm(`Apagar “${unit.title}” e o seu conteúdo? Podes desfazer depois.`)) return;
-    const r = await project.dispatch({ cmd: 'remove_unit', script: sc.id, unit: unit.id });
-    if (r.ok) project.notify(`“${unit.title}” apagada`, true);
+  async function trashScript() {
+    if (!sc) return;
+    const name = sc.script.name;
+    await project.flushAll();
+    if ((await project.dispatch({ cmd: 'delete', id: sc.id })).ok) project.notify(`Guião “${name}” foi para o lixo`, true);
   }
 
-  async function renameUnit() {
-    if (!sc || !unit || title.trim() === unit.title || !title.trim()) {
-      title = unit?.title ?? '';
-      return;
-    }
-    await project.dispatch({ cmd: 'rename_unit', script: sc.id, unit: unit.id, title: title.trim() });
-  }
-
-  async function saveBlocks(blocks: Block[]) {
-    if (!sc || !unit) return;
-    await project.dispatch({ cmd: 'set_blocks', script: sc.id, unit: unit.id, blocks });
+  async function goTo(uid: Id) {
+    await tick();
+    editorRef?.scrollToScene(uid);
   }
 
   async function exportFountain() {
@@ -130,41 +141,41 @@
         <button class="btn icon" title="Novo guião" onclick={() => (creating = true)}>+</button>
       </div>
       <div class="kind-badge">{scriptKindLabel[sc.script.kind]}</div>
+      <div class="row script-actions">
+        <input class="script-name" value={sc.script.name} aria-label="Nome do guião" onblur={(e) => renameScript(e.currentTarget)} onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
+        <button class="btn icon" title="Mover o guião para o lixo" aria-label="Mover o guião para o lixo" onclick={trashScript}>🗑</button>
+      </div>
       <h3>{unitLabelPlural(unitLabel)}</h3>
       <ol>
-        {#each sc.script.units as u, i}
-          <li>
-            <button class="scene" class:active={u.id === nav.unitId} onclick={() => (nav.unitId = u.id)}>
+        {#each sc.script.units as u, i (u.id)}
+          <li class="scene-row">
+            <button class="scene" class:active={u.id === currentUid} onclick={() => goTo(u.id)}>
               <span class="num">{i + 1}</span>
               <span class="t">{u.title || 'Sem título'}</span>
             </button>
+            {#if sc.script.units.length > 1}
+              <button class="scene-del" title="Apagar {unitLabel.toLowerCase()}" aria-label="Apagar {unitLabel.toLowerCase()}" onclick={() => removeUnit(u.id, u.title)}>×</button>
+            {/if}
           </li>
         {/each}
       </ol>
-      <button class="btn ghost" onclick={addUnit}>+ {unitLabel}</button>
+      <button class="btn ghost" onclick={() => editorRef?.newScene()}>+ {unitLabel}</button>
+      <div class="spacer"></div>
+      <button class="btn" disabled={!canExport} title={canExport ? 'Exportar para Fountain' : 'O Fountain só descreve filme e série'} onclick={exportFountain}>Exportar .fountain</button>
     </aside>
 
     <section class="editor-col">
-      {#if unit}
-        <header class="scene-head">
-          <input
-            class="scene-title"
-            aria-label="Título"
-            bind:value={title}
-            onblur={renameUnit}
-            onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-          />
-          <div class="row">
-            <button class="btn" disabled={!canExport} title={canExport ? 'Exportar para Fountain' : 'O Fountain só descreve filme e série'} onclick={exportFountain}>Exportar .fountain</button>
-            <button class="btn danger-ghost" onclick={removeUnit}>Apagar {unitLabel.toLowerCase()}</button>
-          </div>
-        </header>
-        {#key unit.id}
-          <Editor blocks={unit.blocks} kinds={profile?.block_kinds ?? []} onsave={saveBlocks} />
-        {/key}
-      {:else}
-        <div class="empty-state"><p class="muted">Cria a primeira {unitLabel.toLowerCase()} para começar.</p></div>
-      {/if}
+      {#key sc.id}
+        <Editor
+          bind:this={editorRef}
+          scriptId={sc.id}
+          units={sc.script.units}
+          kinds={profile?.block_kinds ?? []}
+          scriptKind={sc.script.kind}
+          {unitLabel}
+          oncurrent={(uid) => (currentUid = uid)}
+        />
+      {/key}
     </section>
   </div>
 {/if}

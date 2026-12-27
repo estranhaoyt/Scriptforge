@@ -1,42 +1,49 @@
 import { Editor, Extension, Node, mergeAttributes } from '@tiptap/core';
 import Document from '@tiptap/extension-document';
 import Text from '@tiptap/extension-text';
-import History from '@tiptap/extension-history';
 import Suggestion from '@tiptap/suggestion';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { splitBlockAs } from '@tiptap/pm/commands';
-import type { Block, Id, Inline } from './types';
-import { blockLabel } from './labels';
+import type { Block, Id, Inline, Unit } from './types';
+import { blockLabelFor } from './labels';
 
 export interface EditorHost {
   /** Tipos de bloco permitidos (vêm do perfil do guião). */
   kinds: () => string[];
+  /** Nome da unidade neste perfil ("Cena", "Take", "Página"...). */
+  unitLabel: () => string;
+  undo: () => void;
+  redo: () => void;
+  scriptKind: () => string;
+  /**
+   * Chamado antes de cada alteração do documento com o estado anterior. O editor grava esse
+   * estado como passo de histórico quando a ação muda (escrever -> apagar, Enter, trocar tipo...).
+   */
+  beforeChange: (prev: unknown, boundary: boolean, structural: boolean) => void;
   nameOf: (id: Id) => string | null;
   isMissing: (id: Id) => boolean;
   subscribe: (fn: () => void) => () => void;
   openMention: (id: Id) => void;
-  candidates: (query: string) => { id: Id; name: string }[];
-  createCharacter: (name: string) => Promise<Id | null>;
+  kindOf: (id: Id) => string | null;
+  candidates: (query: string) => { id: Id; name: string; kind: string }[];
+  createEntity: (kind: 'character' | 'location', name: string) => Promise<Id | null>;
   newId: () => Id;
   onChange: () => void;
 }
 
-const FOLLOW: Record<string, string> = {
-  heading: 'action',
-  character: 'dialogue',
-  parenthetical: 'dialogue',
-  dialogue: 'action',
-  transition: 'heading',
-  take_header: 'character',
-  line: 'character',
-  panel: 'dialogue',
-  stage_direction: 'character',
-  act_heading: 'stage_direction',
-  cue: 'narration',
+/** O que costuma seguir-se a cada tipo de bloco, por tipo de guião (Enter no fim do bloco). */
+const FOLLOW: Record<string, Record<string, string>> = {
+  film: { heading: 'action', character: 'dialogue', parenthetical: 'dialogue', dialogue: 'action', transition: 'heading' },
+  series: { heading: 'action', character: 'dialogue', parenthetical: 'dialogue', dialogue: 'action', transition: 'heading' },
+  dubbing: { take_header: 'character', character: 'line', line: 'character', direction: 'character' },
+  comic: { panel: 'character', character: 'dialogue', dialogue: 'character', thought: 'character', caption: 'character', sfx: 'character', note: 'character' },
+  stage: { act_heading: 'stage_direction', stage_direction: 'character', character: 'dialogue', parenthetical: 'dialogue', dialogue: 'character' },
+  video: { visual: 'character', character: 'dialogue', dialogue: 'character', narration: 'visual', on_screen_text: 'visual', music: 'visual', sfx: 'visual', note: 'visual' },
+  radio: { cue: 'narration', character: 'dialogue', parenthetical: 'dialogue', dialogue: 'character', narration: 'character', sfx: 'character', music: 'character' },
 };
 
-function nextKind(kind: string, kinds: string[]): string {
-  const want = FOLLOW[kind] ?? kind;
+function nextKind(kind: string, kinds: string[], scriptKind: string): string {
+  const want = FOLLOW[scriptKind]?.[kind] ?? kind;
   return kinds.includes(want) ? want : kinds.includes(kind) ? kind : kinds[0];
 }
 
@@ -59,7 +66,7 @@ function makeBlock(host: EditorHost) {
         mergeAttributes(HTMLAttributes, {
           'data-block': '',
           'data-kind': node.attrs.kind,
-          'data-label': blockLabel[node.attrs.kind] ?? node.attrs.kind,
+          'data-label': blockLabelFor(host.scriptKind(), node.attrs.kind),
         }),
         0,
       ];
@@ -78,42 +85,132 @@ function makeBlock(host: EditorHost) {
         });
       };
       return {
+        'Mod-Enter': () => insertScene(this.editor, host),
+        Backspace: () => {
+          const { state, view } = this.editor;
+          const { $from, empty } = state.selection;
+          if (!empty || $from.parent.type.name !== 'scriptBlock' || $from.parentOffset !== 0) return false;
+          const idx = $from.index(0);
+          const prev = idx > 0 ? state.doc.child(idx - 1) : null;
+          if (prev?.type.name !== 'sceneTitle') return false;
+          // Logo a seguir ao título: apaga o bloco se estiver vazio, senão não junta ao título.
+          if ($from.parent.content.size === 0) {
+            const tr = state.tr.delete($from.before(), $from.after());
+            tr.setSelection(TextSelection.near(tr.doc.resolve(Math.max(0, $from.before() - 1)), -1));
+            view.dispatch(tr);
+          }
+          return true;
+        },
         Tab: cycle(1),
         'Shift-Tab': cycle(-1),
         Enter: () => {
           const { state, view } = this.editor;
+          if (state.selection.$from.parent.type.name !== 'scriptBlock') return false;
           const kinds = host.kinds();
           return splitBlockAs((node, atEnd) =>
             atEnd
-              ? { type: node.type, attrs: { kind: nextKind(node.attrs.kind, kinds), bid: null } }
+              ? { type: node.type, attrs: { kind: nextKind(node.attrs.kind, kinds, host.scriptKind()), bid: null } }
               : null,
           )(state, view.dispatch);
         },
       };
     },
     addProseMirrorPlugins() {
-      // Garante um `bid` único e não nulo em cada bloco (ao dividir um bloco o ID era copiado).
-      return [
-        new Plugin({
-          key: new PluginKey('uniqueBlockIds'),
-          appendTransaction: (trs, _old, state) => {
-            if (!trs.some((t) => t.docChanged)) return null;
-            const seen = new Set<string>();
-            const fixes: { pos: number; attrs: Record<string, unknown> }[] = [];
-            state.doc.descendants((node, pos) => {
-              if (node.type.name !== 'scriptBlock') return;
-              const id = node.attrs.bid as string | null;
-              if (!id || seen.has(id)) {
-                fixes.push({ pos, attrs: { ...node.attrs, bid: host.newId() } });
-              } else seen.add(id);
-            });
-            if (!fixes.length) return null;
-            const tr = state.tr;
-            fixes.forEach((f) => tr.setNodeMarkup(f.pos, undefined, f.attrs));
-            return tr;
-          },
-        }),
-      ];
+      return [uniqueIdsPlugin(host), boundaryPlugin(host)];
+    },
+  });
+}
+
+/**
+ * Divide o histórico em ações: escrever, apagar e mexer na estrutura (Enter, mudar o tipo de bloco,
+ * inserir menção) são passos diferentes. Assim Ctrl+Z volta atrás uma ação, não tudo de uma vez.
+ */
+function boundaryPlugin(host: EditorHost) {
+  let last: 'insert' | 'delete' | 'struct' | null = null;
+  return new Plugin({
+    key: new PluginKey('undoBoundary'),
+    view: () => ({
+      update(view, prev) {
+        const a = prev.doc;
+        const b = view.state.doc;
+        if (b.eq(a)) return;
+        const delta = b.content.size - a.content.size;
+        const structural = b.childCount !== a.childCount || delta === 0;
+        const kind = structural ? 'struct' : delta > 0 ? 'insert' : 'delete';
+        host.beforeChange(a.toJSON(), kind !== last || kind === 'struct', kind === 'struct');
+        last = kind;
+      },
+    }),
+  });
+}
+
+/** Garante um ID único e não nulo em cada bloco e cena (ao dividir um nó o ID era copiado). */
+function uniqueIdsPlugin(host: EditorHost) {
+  const attrOf: Record<string, string> = { scriptBlock: 'bid', sceneTitle: 'uid' };
+  return new Plugin({
+    key: new PluginKey('uniqueIds'),
+    appendTransaction: (trs, _old, state) => {
+      if (!trs.some((t) => t.docChanged)) return null;
+      const seen = new Set<string>();
+      const fixes: { pos: number; attrs: Record<string, unknown> }[] = [];
+      state.doc.descendants((node, pos) => {
+        const key = attrOf[node.type.name];
+        if (!key) return;
+        const id = node.attrs[key] as string | null;
+        if (!id || seen.has(id)) fixes.push({ pos, attrs: { ...node.attrs, [key]: host.newId() } });
+        else seen.add(id);
+      });
+      if (!fixes.length) return null;
+      const tr = state.tr;
+      fixes.forEach((f) => tr.setNodeMarkup(f.pos, undefined, f.attrs));
+      return tr;
+    },
+  });
+}
+
+/** Título de cena/unidade. No documento contínuo cada título abre uma nova unidade do modelo. */
+function makeSceneTitle(host: EditorHost) {
+  return Node.create({
+    name: 'sceneTitle',
+    group: 'block',
+    content: 'text*',
+    defining: true,
+    marks: '',
+    addAttributes() {
+      return { uid: { default: null } };
+    },
+    parseHTML() {
+      return [{ tag: 'h2[data-scene]' }];
+    },
+    renderHTML({ HTMLAttributes }) {
+      return ['h2', mergeAttributes(HTMLAttributes, { 'data-scene': '' }), 0];
+    },
+    addKeyboardShortcuts() {
+      return {
+        Tab: () => true,
+        'Shift-Tab': () => true,
+        Enter: () =>
+          this.editor.commands.command(({ state, tr }) => {
+            const { $from } = state.selection;
+            if ($from.parent.type.name !== 'sceneTitle') return false;
+            const after = $from.after();
+            const kind = host.kinds().includes('heading') ? 'heading' : host.kinds()[0];
+            tr.insert(after, state.schema.nodes.scriptBlock.create({ kind, bid: null }));
+            tr.setSelection(TextSelection.create(tr.doc, after + 1));
+            return true;
+          }),
+        Backspace: () =>
+          this.editor.commands.command(({ state, tr }) => {
+            const { $from, empty } = state.selection;
+            if (!empty || $from.parent.type.name !== 'sceneTitle' || $from.parentOffset !== 0) return false;
+            // Título vazio (e não é o primeiro): junta esta cena à anterior. Com texto: não faz nada.
+            if ($from.parent.content.size === 0 && $from.index(0) > 0) {
+              tr.delete($from.before(), $from.after());
+              return true;
+            }
+            return true;
+          }),
+      };
     },
   });
 }
@@ -148,7 +245,8 @@ function makeMention(host: EditorHost) {
         const paint = () => {
           dom.textContent = host.nameOf(id) ?? 'em falta';
           dom.classList.toggle('missing', host.isMissing(id));
-          dom.title = 'Abrir ficha';
+          dom.classList.toggle('loc', host.kindOf(id) === 'location');
+          dom.title = host.kindOf(id) === 'location' ? 'Abrir local' : 'Abrir ficha';
         };
         paint();
         const off = host.subscribe(paint);
@@ -165,7 +263,8 @@ function makeMention(host: EditorHost) {
 interface Item {
   id: Id | null;
   name: string;
-  create?: boolean;
+  kind?: string;
+  create?: 'character' | 'location';
 }
 
 function makeSuggestion(host: EditorHost) {
@@ -179,10 +278,11 @@ function makeSuggestion(host: EditorHost) {
           allowSpaces: true,
           items: ({ query }) => {
             const q = query.trim();
-            const found: Item[] = host.candidates(q).map((c) => ({ id: c.id, name: c.name }));
+            const found: Item[] = host.candidates(q).map((c) => ({ id: c.id, name: c.name, kind: c.kind }));
             const exact = found.some((f) => f.name.toLowerCase() === q.toLowerCase());
-            if (q && !exact) found.push({ id: null, name: q, create: true });
-            return found.slice(0, 8);
+            const shown = found.slice(0, 8);
+            if (q && !exact) shown.push({ id: null, name: q, create: 'character' }, { id: null, name: q, create: 'location' });
+            return shown;
           },
           command: ({ editor, range, props }) => {
             const insert = (id: Id) =>
@@ -191,7 +291,7 @@ function makeSuggestion(host: EditorHost) {
                 .focus()
                 .insertContentAt(range, [{ type: 'mention', attrs: { id } }, { type: 'text', text: ' ' }])
                 .run();
-            if (props.create) host.createCharacter(props.name).then((id) => id && insert(id));
+            if (props.create) host.createEntity(props.create, props.name).then((id) => id && insert(id));
             else if (props.id) insert(props.id);
           },
           render: () => {
@@ -205,14 +305,22 @@ function makeSuggestion(host: EditorHost) {
               if (!items.length) {
                 const empty = document.createElement('div');
                 empty.className = 'sug-empty';
-                empty.textContent = 'Escreve um nome para criar uma personagem';
+                empty.textContent = 'Escreve um nome para criar uma personagem ou um local';
                 el.append(empty);
               }
               items.forEach((it, i) => {
                 const row = document.createElement('button');
                 row.type = 'button';
                 row.className = 'sug-item' + (i === index ? ' active' : '') + (it.create ? ' create' : '');
-                row.textContent = it.create ? `Criar personagem “${it.name}”` : it.name;
+                if (it.create) {
+                  row.textContent = `Criar ${it.create === 'location' ? 'local' : 'personagem'} “${it.name}”`;
+                } else {
+                  row.textContent = it.name;
+                  const tag = document.createElement('small');
+                  tag.className = 'sug-kind';
+                  tag.textContent = it.kind === 'location' ? 'Local' : 'Personagem';
+                  row.append(tag);
+                }
                 row.addEventListener('mousedown', (e) => {
                   e.preventDefault();
                   cmd?.(it);
@@ -267,64 +375,178 @@ export function createEditor(element: HTMLElement, host: EditorHost): Editor {
   return new Editor({
     element,
     extensions: [
-      Document.extend({ content: 'scriptBlock+' }),
+      Document.extend({ content: 'sceneTitle block*' }),
       Text,
-      History,
+      makeSceneTitle(host),
       makeBlock(host),
       makeMention(host),
       makeSuggestion(host),
     ],
     onUpdate: () => host.onChange(),
-    editorProps: { attributes: { class: 'script-doc', spellcheck: 'true' } },
+    editorProps: {
+      attributes: { class: 'script-doc', spellcheck: 'true' },
+      handleDOMEvents: {
+        // Menus nativos (macOS) e atalhos do sistema: o histórico é sempre o do projeto.
+        beforeinput: (_view, e) => {
+          const t = (e as InputEvent).inputType;
+          if (t === 'historyUndo') {
+            e.preventDefault();
+            host.undo();
+            return true;
+          }
+          if (t === 'historyRedo') {
+            e.preventDefault();
+            host.redo();
+            return true;
+          }
+          return false;
+        },
+      },
+    },
   });
+}
+
+/** Nova cena a seguir à cena onde está o cursor. */
+export function insertScene(editor: Editor, host: EditorHost): boolean {
+  return editor.commands.command(({ state, tr }) => {
+    const doc = state.doc;
+    const idx = state.selection.$from.index(0);
+    // fim da cena atual = início do próximo título (ou fim do documento)
+    let end = doc.content.size;
+    let scenes = 0;
+    doc.forEach((node, off, i) => {
+      if (node.type.name !== 'sceneTitle') return;
+      scenes++;
+      if (i > idx && end === doc.content.size) end = off;
+    });
+    const kinds = host.kinds();
+    const kind = kinds.includes('heading') ? 'heading' : kinds[0];
+    const title = state.schema.nodes.sceneTitle.create({ uid: null }, state.schema.text(`${host.unitLabel()} ${scenes + 1}`));
+    const block = state.schema.nodes.scriptBlock.create({ kind, bid: null });
+    tr.insert(end, [title, block]);
+    tr.setSelection(TextSelection.create(tr.doc, end + title.nodeSize + 1));
+    tr.scrollIntoView();
+    return true;
+  });
+}
+
+/** Onde está o cursor, em termos que sobrevivem a recarregar o documento. */
+export interface SelectionMemo {
+  id: string | null;
+  offset: number;
+  pos: number;
+}
+
+export function captureSelection(editor: Editor): SelectionMemo {
+  const { $from } = editor.state.selection;
+  const a = $from.parent.attrs;
+  return { id: (a.bid ?? a.uid ?? null) as string | null, offset: $from.parentOffset, pos: $from.pos };
+}
+
+export function restoreSelection(editor: Editor, memo: SelectionMemo) {
+  const { doc } = editor.state;
+  let target = Math.min(memo.pos, doc.content.size);
+  if (memo.id) {
+    doc.descendants((node, pos) => {
+      if (node.attrs.bid === memo.id || node.attrs.uid === memo.id) {
+        target = pos + 1 + Math.min(memo.offset, node.content.size);
+        return false;
+      }
+      return true;
+    });
+  }
+  const tr = editor.state.tr.setSelection(TextSelection.near(doc.resolve(target)));
+  editor.view.dispatch(tr);
+}
+
+/** Posição (e nó DOM) do título da cena `uid`. */
+export function findScene(editor: Editor, uid: Id): { pos: number; dom: HTMLElement | null } | null {
+  let found: { pos: number } | null = null;
+  editor.state.doc.descendants((node, pos) => {
+    if (node.type.name === 'sceneTitle' && node.attrs.uid === uid) {
+      found = { pos };
+      return false;
+    }
+    return !found;
+  });
+  if (!found) return null;
+  const { pos } = found as { pos: number };
+  return { pos, dom: editor.view.nodeDOM(pos) as HTMLElement | null };
+}
+
+export function currentSceneUid(editor: Editor): Id | null {
+  const { doc, selection } = editor.state;
+  for (let i = selection.$from.index(0); i >= 0; i--) {
+    const n = doc.child(i);
+    if (n.type.name === 'sceneTitle') return n.attrs.uid as Id;
+  }
+  return null;
 }
 
 // ---- conversão documento <-> blocos do domínio --------------------------------------
 
 type PMNode = { type: string; attrs?: Record<string, unknown>; content?: PMNode[]; text?: string };
 
-export function docToBlocks(json: PMNode): Block[] {
-  const blocks: Block[] = [];
-  for (const b of json.content ?? []) {
-    const content: Inline[] = [];
-    for (const n of b.content ?? []) {
-      if (n.type === 'text' && n.text) {
-        const last = content[content.length - 1];
-        if (last && last.type === 'text') last.text += n.text;
-        else content.push({ type: 'text', text: n.text });
-      } else if (n.type === 'mention' && n.attrs?.id) {
-        content.push({ type: 'ref', target: n.attrs.id as Id });
-      }
+function blockFrom(b: PMNode): Block {
+  const content: Inline[] = [];
+  for (const n of b.content ?? []) {
+    if (n.type === 'text' && n.text) {
+      const last = content[content.length - 1];
+      if (last && last.type === 'text') last.text += n.text;
+      else content.push({ type: 'text', text: n.text });
+    } else if (n.type === 'mention' && n.attrs?.id) {
+      content.push({ type: 'ref', target: n.attrs.id as Id });
     }
-    // Espaços no fim do bloco (ex.: o que sobra depois de uma menção) não são conteúdo.
-    const tail = content[content.length - 1];
-    if (tail && tail.type === 'text') {
-      tail.text = tail.text.replace(/\s+$/, '');
-      if (!tail.text) content.pop();
-    }
-    blocks.push({ id: b.attrs?.bid as Id, kind: b.attrs?.kind as string, content });
   }
-  return normalize(blocks);
+  // Espaços no fim do bloco (ex.: o que sobra depois de uma menção) não são conteúdo.
+  const tail = content[content.length - 1];
+  if (tail && tail.type === 'text') {
+    tail.text = tail.text.replace(/\s+$/, '');
+    if (!tail.text) content.pop();
+  }
+  return { id: b.attrs?.bid as Id, kind: b.attrs?.kind as string, content };
 }
 
-/** Um documento com um único bloco vazio é o mesmo que "sem blocos". */
-export function normalize(blocks: Block[]): Block[] {
-  if (blocks.length === 1 && blocks[0].content.length === 0) return [];
-  return blocks;
+/** Documento contínuo -> unidades do domínio. Cada título de cena abre uma unidade. */
+export function docToUnits(json: unknown): Unit[] {
+  return unitsFromJson(json as PMNode);
 }
 
-export function blocksToDoc(blocks: Block[], kinds: string[], newId: () => Id): PMNode {
-  const list = blocks.length ? blocks : [{ id: newId(), kind: kinds.includes('action') ? 'action' : kinds[0], content: [] }];
-  return {
-    type: 'doc',
-    content: list.map((b) => ({
-      type: 'scriptBlock',
-      attrs: { kind: b.kind, bid: b.id },
-      content: b.content.map((i) =>
-        i.type === 'text' ? { type: 'text', text: i.text } : { type: 'mention', attrs: { id: i.target } },
-      ),
-    })),
-  };
+function unitsFromJson(json: PMNode): Unit[] {
+  const units: Unit[] = [];
+  let cur: Unit | null = null;
+  for (const n of json.content ?? []) {
+    if (n.type === 'sceneTitle') {
+      const title = (n.content ?? []).map((t) => t.text ?? '').join('').trim();
+      cur = { id: n.attrs?.uid as Id, title, blocks: [] };
+      units.push(cur);
+    } else if (n.type === 'scriptBlock' && cur) {
+      cur.blocks.push(blockFrom(n));
+    }
+  }
+  return units;
+}
+
+export function unitsToDoc(units: Unit[], newId: () => Id): PMNode {
+  const list = units.length ? units : [{ id: newId(), title: '', blocks: [] }];
+  const content: PMNode[] = [];
+  for (const u of list) {
+    content.push({
+      type: 'sceneTitle',
+      attrs: { uid: u.id },
+      content: u.title ? [{ type: 'text', text: u.title }] : [],
+    });
+    for (const b of u.blocks) {
+      content.push({
+        type: 'scriptBlock',
+        attrs: { kind: b.kind, bid: b.id },
+        content: b.content.map((i) =>
+          i.type === 'text' ? { type: 'text', text: i.text } : { type: 'mention', attrs: { id: i.target } },
+        ),
+      });
+    }
+  }
+  return { type: 'doc', content };
 }
 
 export { TextSelection };

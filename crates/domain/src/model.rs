@@ -58,6 +58,9 @@ pub struct Character {
 pub struct Location {
     pub name: String,
     pub description: String,
+    /// Projetos criados na Fase 1 não tinham galeria de locais.
+    #[serde(default)]
+    pub gallery: Vec<GalleryItem>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +100,30 @@ pub struct MindEdge {
     pub from: Id,
     pub to: Id,
     pub label: Option<String>,
+    /// Com seta (de `from` para `to`) ou só uma linha. Projetos antigos não têm o campo: tinham sempre seta.
+    #[serde(default = "yes")]
+    pub directed: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Moldura que agrupa nós no mapa mental. Os nós "dentro" são os que estão geometricamente dentro dela:
+/// não há lista de membros para manter em sincronia.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MindGroup {
+    pub id: Id,
+    pub name: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl MindGroup {
+    pub const MIN_W: f64 = 120.0;
+    pub const MIN_H: f64 = 80.0;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -104,6 +131,43 @@ pub struct MindMap {
     pub name: String,
     pub nodes: Vec<MindNode>,
     pub edges: Vec<MindEdge>,
+    #[serde(default)]
+    pub groups: Vec<MindGroup>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SlideLayout {
+    /// Título grande, com texto por baixo.
+    Title,
+    /// Grelha de itens (moodboard).
+    Grid,
+    /// Um item em destaque, com os outros ao lado.
+    Focus,
+}
+
+/// O que cabe num slide: entidades e imagens que já existem no projeto, ou texto.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SlideItem {
+    Entity { target: Id },
+    Image { media: Id },
+    Text { text: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Slide {
+    pub id: Id,
+    pub layout: SlideLayout,
+    pub title: String,
+    pub items: Vec<SlideItem>,
+}
+
+/// Apresentação ou moodboard: monta-se com coisas do projeto, não guarda cópias delas.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Presentation {
+    pub name: String,
+    pub slides: Vec<Slide>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -114,6 +178,7 @@ pub enum EntityKind {
     Note,
     Script,
     MindMap,
+    Presentation,
     Media,
 }
 
@@ -126,15 +191,17 @@ impl EntityKind {
             EntityKind::Note => "notes",
             EntityKind::Script => "scripts",
             EntityKind::MindMap => "mindmaps",
+            EntityKind::Presentation => "presentations",
             EntityKind::Media => "media",
         }
     }
-    pub const ALL: [EntityKind; 6] = [
+    pub const ALL: [EntityKind; 7] = [
         EntityKind::Character,
         EntityKind::Location,
         EntityKind::Note,
         EntityKind::Script,
         EntityKind::MindMap,
+        EntityKind::Presentation,
         EntityKind::Media,
     ];
 }
@@ -147,6 +214,7 @@ pub enum Entity {
     Note(Note),
     Script(Script),
     MindMap(MindMap),
+    Presentation(Presentation),
     Media(MediaItem),
 }
 
@@ -158,6 +226,7 @@ impl Entity {
             Entity::Note(_) => EntityKind::Note,
             Entity::Script(_) => EntityKind::Script,
             Entity::MindMap(_) => EntityKind::MindMap,
+            Entity::Presentation(_) => EntityKind::Presentation,
             Entity::Media(_) => EntityKind::Media,
         }
     }
@@ -168,6 +237,7 @@ impl Entity {
             Entity::Note(n) => &n.title,
             Entity::Script(s) => &s.name,
             Entity::MindMap(m) => &m.name,
+            Entity::Presentation(p) => &p.name,
             Entity::Media(m) => &m.name,
         }
     }
@@ -178,6 +248,7 @@ impl Entity {
             Entity::Note(n) => n.title = name,
             Entity::Script(s) => s.name = name,
             Entity::MindMap(m) => m.name = name,
+            Entity::Presentation(p) => p.name = name,
             Entity::Media(m) => m.name = name,
         }
     }

@@ -1,0 +1,166 @@
+<script lang="ts">
+  import { project, newId } from '../lib/project.svelte';
+  import { nav } from '../lib/nav.svelte';
+  import { assetUrl } from '../lib/backend';
+  import { sceneInfo } from '../lib/scenes';
+  import { unitLabelPlural } from '../lib/labels';
+  import type { Character, Id, Location, Unit } from '../lib/types';
+
+  /** Quadro de cenas: o mesmo guião visto como cartões ou linha do tempo, com reordenação e destaque por personagem/local. */
+  const scripts = $derived(project.scripts);
+  const sc = $derived(project.script(nav.scriptId && project.script(nav.scriptId) ? nav.scriptId : (scripts[0]?.id ?? null)));
+  const unitLabel = $derived(sc ? (project.profileOf(sc.script.kind)?.unit_label ?? 'Cena') : 'Cena');
+  const infos = $derived((sc?.script.units ?? []).map((u) => sceneInfo(u, project.nameOf)));
+  const maxWords = $derived(Math.max(1, ...infos.map((i) => i.words)));
+  const totalWords = $derived(infos.reduce((n, i) => n + i.words, 0));
+
+  let mode = $state<'cards' | 'timeline'>('cards');
+  let focus = $state<Id | ''>('');
+  const focusables = $derived([...project.characters, ...project.locations].map((e) => ({ id: e.id, name: project.nameOf(e.id) ?? '' })).sort((a, b) => a.name.localeCompare(b.name, 'pt')));
+  $effect(() => {
+    if (focus && project.isMissing(focus)) focus = '';
+  });
+  const lit = (refs: Id[]) => !!focus && refs.includes(focus);
+  const dim = (refs: Id[]) => !!focus && !refs.includes(focus);
+
+  function avatar(id: Id): { hash: string | null; letter: string; kind: string } {
+    const e = project.byId.get(id);
+    const name = project.nameOf(id) ?? '?';
+    const g = e && (e.entity.entity === 'character' || e.entity.entity === 'location') ? (e.entity as Character | Location).gallery[0] : undefined;
+    return { hash: g ? (project.media(g.media)?.hash ?? null) : null, letter: name.slice(0, 1).toUpperCase(), kind: e?.entity.entity ?? 'missing' };
+  }
+
+  async function addScene() {
+    if (!sc) return;
+    const unit = newId();
+    const n = sc.script.units.length + 1;
+    if ((await project.dispatch({ cmd: 'add_unit', script: sc.id, unit, title: `${unitLabel} ${n}` })).ok) {
+      nav.scriptId = sc.id;
+    }
+  }
+  async function rename(u: Unit, title: string) {
+    if (!sc) return;
+    const t = title.trim();
+    if (!t || t === u.title) return;
+    await project.dispatch({ cmd: 'rename_unit', script: sc.id, unit: u.id, title: t });
+  }
+
+  // ---- reordenar por arrastar: um único passo de histórico (set_units com a nova ordem) ----
+  let dragging = $state<Id | null>(null);
+  let overId = $state<Id | null>(null);
+  async function drop(target: Id) {
+    const from = dragging;
+    dragging = overId = null;
+    if (!sc || !from || from === target) return;
+    const units = [...sc.script.units];
+    const i = units.findIndex((u) => u.id === from);
+    const j = units.findIndex((u) => u.id === target);
+    if (i < 0 || j < 0) return;
+    const [moved] = units.splice(i, 1);
+    units.splice(j, 0, moved);
+    await project.dispatch({ cmd: 'set_units', script: sc.id, units });
+  }
+  async function move(id: Id, delta: number) {
+    if (!sc) return;
+    const units = [...sc.script.units];
+    const i = units.findIndex((u) => u.id === id);
+    const j = i + delta;
+    if (i < 0 || j < 0 || j >= units.length) return;
+    [units[i], units[j]] = [units[j], units[i]];
+    await project.dispatch({ cmd: 'set_units', script: sc.id, units });
+  }
+  const open = (u: Unit) => sc && nav.openScene(sc.id, u.id);
+</script>
+
+<section class="board">
+  <header class="board-bar">
+    {#if sc}
+      <select aria-label="Guião" value={sc.id} onchange={(e) => (nav.scriptId = e.currentTarget.value)}>
+        {#each scripts as s (s.id)}<option value={s.id}>{(s.entity as { name: string }).name}</option>{/each}
+      </select>
+      <div class="seg" role="group" aria-label="Vista">
+        <button class:on={mode === 'cards'} aria-pressed={mode === 'cards'} onclick={() => (mode = 'cards')}>Cartões</button>
+        <button class:on={mode === 'timeline'} aria-pressed={mode === 'timeline'} onclick={() => (mode = 'timeline')}>Linha do tempo</button>
+      </div>
+      <label class="focus">
+        <span class="muted">Destacar</span>
+        <select bind:value={focus} aria-label="Destacar onde aparece">
+          <option value="">Ninguém</option>
+          {#each focusables as f (f.id)}<option value={f.id}>{f.name}</option>{/each}
+        </select>
+      </label>
+      <span class="spacer"></span>
+      <span class="muted">{infos.length} {unitLabelPlural(unitLabel).toLowerCase()} · {totalWords} palavras</span>
+      <button class="btn primary" onclick={addScene}>+ {unitLabel}</button>
+    {/if}
+  </header>
+
+  {#if !sc}
+    <div class="empty-state"><h2>Quadro de cenas</h2><p class="muted">Cria um guião no separador Guião para o veres aqui como cartões e linha do tempo.</p></div>
+  {:else if mode === 'cards'}
+    <div class="cards" role="list">
+      {#each infos as it, n (it.unit.id)}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          role="listitem"
+          class="scene-card"
+          class:lit={lit(it.refs)}
+          class:dim={dim(it.refs)}
+          class:over={overId === it.unit.id && dragging !== it.unit.id}
+          class:dragging={dragging === it.unit.id}
+          draggable="true"
+          ondragstart={(e) => { dragging = it.unit.id; e.dataTransfer?.setData('text/plain', it.unit.id); }}
+          ondragend={() => (dragging = overId = null)}
+          ondragover={(e) => { e.preventDefault(); overId = it.unit.id; }}
+          ondrop={(e) => { e.preventDefault(); void drop(it.unit.id); }}
+        >
+          <header>
+            <span class="num">{n + 1}</span>
+            <input class="card-title" value={it.unit.title} aria-label={`Título da ${unitLabel.toLowerCase()} ${n + 1}`} onblur={(e) => rename(it.unit, e.currentTarget.value)} onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
+            <span class="move">
+              <button type="button" aria-label="Mover para trás" disabled={n === 0} onclick={() => move(it.unit.id, -1)}>←</button>
+              <button type="button" aria-label="Mover para a frente" disabled={n === infos.length - 1} onclick={() => move(it.unit.id, 1)}>→</button>
+            </span>
+          </header>
+          <button type="button" class="card-body" onclick={() => open(it.unit)}>
+            {#if it.preview}{it.preview}{:else}<span class="muted">Vazia. Clica para escrever.</span>{/if}
+          </button>
+          <footer>
+            <span class="faces">
+              {#each it.refs.slice(0, 7) as r (r)}
+                {@const a = avatar(r)}
+                <span class="face {a.kind}" class:on={r === focus} title={project.nameOf(r) ?? 'em falta'}>
+                  {#if a.hash}<img src={assetUrl(a.hash)} alt="" />{:else}{a.letter}{/if}
+                </span>
+              {/each}
+              {#if it.refs.length > 7}<span class="more">+{it.refs.length - 7}</span>{/if}
+            </span>
+            <span class="muted words">{it.words} palavras</span>
+          </footer>
+        </div>
+      {:else}
+        <p class="muted pad">Este guião ainda não tem {unitLabelPlural(unitLabel).toLowerCase()}.</p>
+      {/each}
+    </div>
+  {:else}
+    <div class="timeline" role="list">
+      {#each infos as it, n (it.unit.id)}
+        <button
+          type="button"
+          role="listitem"
+          class="seg-bar"
+          class:lit={lit(it.refs)}
+          class:dim={dim(it.refs)}
+          style={`flex: ${Math.max(it.words, maxWords * 0.12)} 1 0`}
+          title={`${it.unit.title} · ${it.words} palavras`}
+          onclick={() => open(it.unit)}
+        >
+          <span class="num">{n + 1}</span>
+          <span class="t">{it.unit.title || 'Sem título'}</span>
+          <span class="w">{it.words}</span>
+        </button>
+      {/each}
+    </div>
+    <p class="muted pad">A largura de cada {unitLabel.toLowerCase()} é proporcional ao número de palavras. Escolhe uma personagem ou um local em “Destacar” para ver onde aparece.</p>
+  {/if}
+</section>

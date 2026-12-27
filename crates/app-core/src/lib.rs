@@ -2,6 +2,9 @@
 //! o shell Tauri expõe `Session::handle_json` como comando e o servidor de desenvolvimento
 //! expõe-no por HTTP. A lógica fica toda aqui, nunca na interface.
 
+mod host;
+pub use host::Host;
+
 use base64::{engine::general_purpose::STANDARD, Engine};
 use domain::{Command, Entity, Id, Place, Resolved, ScriptKind};
 use serde::{Deserialize, Serialize};
@@ -40,6 +43,7 @@ pub struct EntryDto<'a> {
     pub id: Id,
     pub rev: u64,
     pub deleted: bool,
+    pub tags: &'a [String],
     pub entity: &'a Entity,
 }
 
@@ -70,6 +74,7 @@ pub struct BacklinkDto {
     pub unit: Option<Id>,
     pub block: Option<Id>,
     pub node: Option<Id>,
+    pub slide: Option<Id>,
 }
 
 pub struct Session<R: ProjectRepository> {
@@ -133,6 +138,7 @@ impl<R: ProjectRepository> Session<R> {
                     id: *id,
                     rev: e.rev,
                     deleted: e.deleted,
+                    tags: &e.tags,
                     entity: &e.entity,
                 })
                 .collect(),
@@ -192,6 +198,7 @@ impl<R: ProjectRepository> Session<R> {
                             unit: Some(unit),
                             block: Some(block),
                             node: None,
+                            slide: None,
                         },
                         Place::MindNode { node } => BacklinkDto {
                             source: b.source,
@@ -199,6 +206,15 @@ impl<R: ProjectRepository> Session<R> {
                             unit: None,
                             block: None,
                             node: Some(node),
+                            slide: None,
+                        },
+                        Place::Slide { slide } => BacklinkDto {
+                            source: b.source,
+                            place: "slide",
+                            unit: None,
+                            block: None,
+                            node: None,
+                            slide: Some(slide),
                         },
                         Place::Gallery => BacklinkDto {
                             source: b.source,
@@ -206,6 +222,7 @@ impl<R: ProjectRepository> Session<R> {
                             unit: None,
                             block: None,
                             node: None,
+                            slide: None,
                         },
                     })
                     .collect();

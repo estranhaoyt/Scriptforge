@@ -8,6 +8,28 @@ pub struct Entry {
     pub rev: u64,
     pub deleted: bool,
     pub entity: Entity,
+    /// Etiquetas livres, iguais para todos os tipos. Projetos antigos não as têm.
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+/// Limpa uma lista de etiquetas: sem vazias, sem repetidas (ignora maiúsculas), por ordem alfabética.
+pub fn normalize_tags(tags: &[String]) -> Result<Vec<String>, DomainError> {
+    const MAX: usize = 30;
+    let mut out: Vec<String> = Vec::new();
+    for t in tags {
+        let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        let t: String = t.chars().take(40).collect();
+        if t.is_empty() || out.iter().any(|o| o.to_lowercase() == t.to_lowercase()) {
+            continue;
+        }
+        out.push(t);
+    }
+    if out.len() > MAX {
+        return Err(DomainError::TooManyTags(MAX));
+    }
+    out.sort_by_key(|t| t.to_lowercase());
+    Ok(out)
 }
 
 /// Diferença atómica de uma entidade: base do undo/redo, dos eventos e da persistência.
@@ -40,6 +62,7 @@ pub enum Resolved<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Place {
     ScriptBlock { unit: Id, block: Id },
+    Slide { slide: Id },
     MindNode { node: Id },
     Gallery,
 }
@@ -150,6 +173,21 @@ impl Project {
                         }
                     }
                 }
+                Entity::Presentation(p) => {
+                    for sl in &p.slides {
+                        let hit = sl.items.iter().any(|it| match it {
+                            SlideItem::Entity { target: t } => *t == target,
+                            SlideItem::Image { media } => *media == target,
+                            SlideItem::Text { .. } => false,
+                        });
+                        if hit {
+                            out.push(Backlink {
+                                source: *id,
+                                place: Place::Slide { slide: sl.id },
+                            });
+                        }
+                    }
+                }
                 Entity::MindMap(m) => {
                     for n in &m.nodes {
                         if matches!(&n.target, NodeTarget::Ref { entity } if *entity == target) {
@@ -160,7 +198,10 @@ impl Project {
                         }
                     }
                 }
-                Entity::Character(c) if c.gallery.iter().any(|g| g.media == target) => {
+                Entity::Character(Character { gallery, .. })
+                | Entity::Location(Location { gallery, .. })
+                    if gallery.iter().any(|g| g.media == target) =>
+                {
                     out.push(Backlink {
                         source: *id,
                         place: Place::Gallery,
@@ -185,6 +226,15 @@ impl Project {
         Ok(())
     }
 
+    /// Existe (viva ou no lixo). Referências a entidades no lixo continuam válidas: ficam "em falta".
+    fn exists(&self, id: Id) -> Result<(), DomainError> {
+        if self.entries.contains_key(&id) {
+            Ok(())
+        } else {
+            Err(DomainError::NotFound(id))
+        }
+    }
+
     fn live(&self, id: Id) -> Result<(), DomainError> {
         let e = self.entries.get(&id).ok_or(DomainError::NotFound(id))?;
         if e.deleted {
@@ -202,6 +252,7 @@ impl Project {
             rev: 1,
             deleted: false,
             entity,
+            tags: Vec::new(),
         };
         self.entries.insert(id, entry.clone());
         ch.push(Change {
@@ -228,6 +279,9 @@ impl Project {
         }
         let mut after = before.clone();
         f(&mut after.entity)?;
+        if after.entity == before.entity {
+            return Ok(()); // sem alteração real: não cria versão nem passo de undo
+        }
         after.rev += 1;
         self.entries.insert(id, after.clone());
         ch.push(Change {
@@ -286,6 +340,7 @@ impl Project {
                     Entity::Location(Location {
                         name,
                         description: String::new(),
+                        gallery: vec![],
                     }),
                     ch,
                 )
@@ -321,6 +376,7 @@ impl Project {
                         name,
                         nodes: vec![],
                         edges: vec![],
+                        groups: vec![],
                     }),
                     ch,
                 )
@@ -364,29 +420,53 @@ impl Project {
                 }
                 Ok(())
             }),
+            Command::UpdateLocation { id, description } => self.edit(*id, ch, |e| match e {
+                Entity::Location(l) => {
+                    if let Some(d) = description {
+                        l.description = d.clone();
+                    }
+                    Ok(())
+                }
+                _ => Err(DomainError::WrongKind {
+                    id: *id,
+                    expected: EntityKind::Location,
+                }),
+            }),
+            Command::UpdateNote { id, body } => self.edit(*id, ch, |e| match e {
+                Entity::Note(n) => {
+                    if let Some(b) = body {
+                        n.body = b.clone();
+                    }
+                    Ok(())
+                }
+                _ => Err(DomainError::WrongKind {
+                    id: *id,
+                    expected: EntityKind::Note,
+                }),
+            }),
             Command::AddToGallery {
-                character,
+                owner,
                 media,
                 section,
             } => {
                 self.live_of_kind(*media, EntityKind::Media)?;
-                self.edit(*character, ch, |e| {
-                    let c = as_character(e, *character)?;
-                    if c.gallery.iter().any(|g| g.media == *media) {
+                self.edit(*owner, ch, |e| {
+                    let g = gallery_of(e, *owner)?;
+                    if g.iter().any(|g| g.media == *media) {
                         return Err(DomainError::AlreadyInGallery(*media));
                     }
-                    c.gallery.push(GalleryItem {
+                    g.push(GalleryItem {
                         media: *media,
                         section: section.clone(),
                     });
                     Ok(())
                 })
             }
-            Command::RemoveFromGallery { character, media } => self.edit(*character, ch, |e| {
-                let c = as_character(e, *character)?;
-                let before = c.gallery.len();
-                c.gallery.retain(|g| g.media != *media);
-                if c.gallery.len() == before {
+            Command::RemoveFromGallery { owner, media } => self.edit(*owner, ch, |e| {
+                let g = gallery_of(e, *owner)?;
+                let before = g.len();
+                g.retain(|g| g.media != *media);
+                if g.len() == before {
                     return Err(DomainError::NotInGallery(*media));
                 }
                 Ok(())
@@ -416,7 +496,7 @@ impl Project {
                 for b in blocks {
                     for i in &b.content {
                         if let Inline::Ref { target } = i {
-                            self.live(*target)?;
+                            self.exists(*target)?;
                         }
                     }
                 }
@@ -441,6 +521,114 @@ impl Project {
                         return Ok(());
                     }
                     u.blocks = blocks.clone();
+                    Ok(())
+                })
+            }
+            Command::CreatePresentation { id, name } => {
+                let name = non_empty(name)?;
+                self.create(
+                    *id,
+                    Entity::Presentation(Presentation {
+                        name,
+                        slides: vec![],
+                    }),
+                    ch,
+                )
+            }
+            Command::SetSlides { id, slides } => {
+                for sl in slides {
+                    for it in &sl.items {
+                        match it {
+                            SlideItem::Entity { target } => self.exists(*target)?,
+                            SlideItem::Image { media } => {
+                                self.exists(*media)?;
+                                if !matches!(
+                                    self.entries.get(media).map(|e| &e.entity),
+                                    Some(Entity::Media(_))
+                                ) {
+                                    return Err(DomainError::NotAnImage(*media));
+                                }
+                            }
+                            SlideItem::Text { .. } => {}
+                        }
+                    }
+                }
+                self.edit(*id, ch, |e| {
+                    let Entity::Presentation(p) = e else {
+                        return Err(DomainError::WrongKind {
+                            id: *id,
+                            expected: EntityKind::Presentation,
+                        });
+                    };
+                    let mut seen = std::collections::BTreeSet::new();
+                    for sl in slides {
+                        if !seen.insert(sl.id) {
+                            return Err(DomainError::Duplicate(sl.id));
+                        }
+                    }
+                    p.slides = slides.clone();
+                    Ok(())
+                })
+            }
+            Command::SetTags { id, tags } => {
+                let tags = normalize_tags(tags)?;
+                let before = self
+                    .entries
+                    .get(id)
+                    .cloned()
+                    .ok_or(DomainError::NotFound(*id))?;
+                if before.deleted {
+                    return Err(DomainError::InTrash(*id));
+                }
+                if matches!(before.entity, Entity::Media(_)) {
+                    return Err(DomainError::WrongKind {
+                        id: *id,
+                        expected: EntityKind::Character,
+                    });
+                }
+                if before.tags == tags {
+                    return Ok(());
+                }
+                let mut after = before.clone();
+                after.tags = tags;
+                after.rev += 1;
+                self.entries.insert(*id, after.clone());
+                ch.push(Change {
+                    id: *id,
+                    before: Some(before),
+                    after: Some(after),
+                });
+                Ok(())
+            }
+            Command::SetUnits { script, units } => {
+                for u in units {
+                    for b in &u.blocks {
+                        for i in &b.content {
+                            if let Inline::Ref { target } = i {
+                                self.exists(*target)?;
+                            }
+                        }
+                    }
+                }
+                self.edit(*script, ch, |e| {
+                    let s = as_script(e, *script)?;
+                    let profile = s.kind.profile();
+                    let mut unit_ids = std::collections::BTreeSet::new();
+                    let mut block_ids = std::collections::BTreeSet::new();
+                    for u in units {
+                        if !unit_ids.insert(u.id) {
+                            return Err(DomainError::Duplicate(u.id));
+                        }
+                        for b in &u.blocks {
+                            if !profile.allows(&b.kind) {
+                                return Err(DomainError::UnknownBlockKind(b.kind.clone()));
+                            }
+                            if !block_ids.insert(b.id) {
+                                return Err(DomainError::Duplicate(b.id));
+                            }
+                        }
+                    }
+                    s.units = units.clone();
                     Ok(())
                 })
             }
@@ -476,7 +664,7 @@ impl Project {
             } => {
                 for i in content {
                     if let Inline::Ref { target } = i {
-                        self.live(*target)?;
+                        self.exists(*target)?;
                     }
                 }
                 self.edit(*script, ch, |e| {
@@ -557,6 +745,7 @@ impl Project {
                     from: *from,
                     to: *to,
                     label: label.clone(),
+                    directed: true,
                 });
                 Ok(())
             }),
@@ -592,6 +781,7 @@ impl Project {
                     PromoteTo::Location => Entity::Location(Location {
                         name,
                         description: String::new(),
+                        gallery: vec![],
                     }),
                     PromoteTo::Note => Entity::Note(Note {
                         title: name,
@@ -608,6 +798,159 @@ impl Project {
                 })
             }
 
+            Command::RemoveMindNode { map, node } => self.edit(*map, ch, |e| {
+                let m = as_map(e, *map)?;
+                let before = m.nodes.len();
+                m.nodes.retain(|n| n.id != *node);
+                if m.nodes.len() == before {
+                    return Err(DomainError::NodeNotFound(*node));
+                }
+                // as ligações do nó apagado não podem ficar penduradas
+                m.edges.retain(|x| x.from != *node && x.to != *node);
+                Ok(())
+            }),
+            Command::RemoveMindEdge { map, edge } => self.edit(*map, ch, |e| {
+                let m = as_map(e, *map)?;
+                let before = m.edges.len();
+                m.edges.retain(|x| x.id != *edge);
+                if m.edges.len() == before {
+                    return Err(DomainError::NodeNotFound(*edge));
+                }
+                Ok(())
+            }),
+            Command::SetMindNodeText { map, node, text } => self.edit(*map, ch, |e| {
+                let m = as_map(e, *map)?;
+                let n = m
+                    .nodes
+                    .iter_mut()
+                    .find(|n| n.id == *node)
+                    .ok_or(DomainError::NodeNotFound(*node))?;
+                match &mut n.target {
+                    NodeTarget::Free { text: t } => {
+                        *t = text.clone();
+                        Ok(())
+                    }
+                    NodeTarget::Ref { .. } => Err(DomainError::NotFreeNode(*node)),
+                }
+            }),
+            Command::SetMindEdgeLabel { map, edge, label } => self.edit(*map, ch, |e| {
+                let m = as_map(e, *map)?;
+                let x = m
+                    .edges
+                    .iter_mut()
+                    .find(|x| x.id == *edge)
+                    .ok_or(DomainError::NodeNotFound(*edge))?;
+                x.label = label.clone().filter(|l| !l.trim().is_empty());
+                Ok(())
+            }),
+            Command::SetMindEdgeDirected {
+                map,
+                edge,
+                directed,
+            } => self.edit(*map, ch, |e| {
+                let m = as_map(e, *map)?;
+                m.edges
+                    .iter_mut()
+                    .find(|x| x.id == *edge)
+                    .ok_or(DomainError::NodeNotFound(*edge))?
+                    .directed = *directed;
+                Ok(())
+            }),
+            Command::AddMindGroup {
+                map,
+                group,
+                name,
+                x,
+                y,
+                w,
+                h,
+            } => self.edit(*map, ch, |e| {
+                let m = as_map(e, *map)?;
+                if m.groups.iter().any(|g| g.id == *group) {
+                    return Err(DomainError::Duplicate(*group));
+                }
+                m.groups.push(MindGroup {
+                    id: *group,
+                    name: name.trim().to_string(),
+                    x: *x,
+                    y: *y,
+                    w: w.max(MindGroup::MIN_W),
+                    h: h.max(MindGroup::MIN_H),
+                });
+                Ok(())
+            }),
+            Command::MoveMindGroup { map, group, x, y } => self.edit(*map, ch, |e| {
+                let m = as_map(e, *map)?;
+                let g = m
+                    .groups
+                    .iter()
+                    .find(|g| g.id == *group)
+                    .cloned()
+                    .ok_or(DomainError::GroupNotFound(*group))?;
+                let (dx, dy) = (x - g.x, y - g.y);
+                // Quem estava dentro (pelo centro do cartão) vai com a moldura.
+                for n in m.nodes.iter_mut().filter(|n| {
+                    let (cx, cy) = (n.x + NODE_W / 2.0, n.y + NODE_H / 2.0);
+                    cx >= g.x && cx <= g.x + g.w && cy >= g.y && cy <= g.y + g.h
+                }) {
+                    n.x += dx;
+                    n.y += dy;
+                }
+                for other in m.groups.iter_mut() {
+                    if other.id == *group {
+                        other.x = *x;
+                        other.y = *y;
+                    }
+                }
+                Ok(())
+            }),
+            Command::ResizeMindGroup { map, group, w, h } => self.edit(*map, ch, |e| {
+                let m = as_map(e, *map)?;
+                let g = m
+                    .groups
+                    .iter_mut()
+                    .find(|g| g.id == *group)
+                    .ok_or(DomainError::GroupNotFound(*group))?;
+                g.w = w.max(MindGroup::MIN_W);
+                g.h = h.max(MindGroup::MIN_H);
+                Ok(())
+            }),
+            Command::RenameMindGroup { map, group, name } => self.edit(*map, ch, |e| {
+                let m = as_map(e, *map)?;
+                m.groups
+                    .iter_mut()
+                    .find(|g| g.id == *group)
+                    .ok_or(DomainError::GroupNotFound(*group))?
+                    .name = name.trim().to_string();
+                Ok(())
+            }),
+            Command::RemoveMindGroup { map, group } => self.edit(*map, ch, |e| {
+                let m = as_map(e, *map)?;
+                let before = m.groups.len();
+                m.groups.retain(|g| g.id != *group);
+                if m.groups.len() == before {
+                    return Err(DomainError::GroupNotFound(*group));
+                }
+                Ok(())
+            }),
+            Command::Purge { id } => {
+                let before = self
+                    .entries
+                    .get(id)
+                    .cloned()
+                    .ok_or(DomainError::NotFound(*id))?;
+                if !before.deleted {
+                    return Err(DomainError::NotInTrash(*id));
+                }
+                self.entries.remove(id);
+                ch.push(Change {
+                    id: *id,
+                    before: Some(before),
+                    after: None,
+                });
+                Ok(())
+            }
+
             Command::Delete { id } => self.set_deleted(*id, true, ch),
             Command::Restore { id } => self.set_deleted(*id, false, ch),
         }
@@ -620,6 +963,18 @@ fn non_empty(s: &str) -> Result<String, DomainError> {
         Err(DomainError::EmptyName)
     } else {
         Ok(t.to_string())
+    }
+}
+
+/// Galeria de uma personagem ou de um local.
+fn gallery_of(e: &mut Entity, id: Id) -> Result<&mut Vec<GalleryItem>, DomainError> {
+    match e {
+        Entity::Character(c) => Ok(&mut c.gallery),
+        Entity::Location(l) => Ok(&mut l.gallery),
+        _ => Err(DomainError::WrongKind {
+            id,
+            expected: EntityKind::Character,
+        }),
     }
 }
 
@@ -641,6 +996,10 @@ fn as_script(e: &mut Entity, id: Id) -> Result<&mut Script, DomainError> {
         }),
     }
 }
+/// Tamanho dos cartões do mapa, para saber que nós estão dentro de uma moldura.
+const NODE_W: f64 = 176.0;
+const NODE_H: f64 = 64.0;
+
 fn as_map(e: &mut Entity, id: Id) -> Result<&mut MindMap, DomainError> {
     match e {
         Entity::MindMap(m) => Ok(m),
@@ -856,14 +1215,14 @@ mod tests {
         })
         .unwrap();
         p.apply(&Command::AddToGallery {
-            character: id(1),
+            owner: id(1),
             media: id(20),
             section: GallerySection::Wardrobe,
         })
         .unwrap();
         assert_eq!(
             p.apply(&Command::AddToGallery {
-                character: id(1),
+                owner: id(1),
                 media: id(20),
                 section: GallerySection::References
             })
@@ -879,7 +1238,7 @@ mod tests {
         .unwrap();
         assert!(matches!(
             p.apply(&Command::AddToGallery {
-                character: id(1),
+                owner: id(1),
                 media: id(21),
                 section: GallerySection::References
             }),
@@ -981,5 +1340,454 @@ mod tests {
             .unwrap_err(),
             DomainError::NotFound(id(77))
         );
+    }
+
+    #[test]
+    fn set_units_replaces_structure_and_noop_creates_no_change() {
+        let mut p = base();
+        let units = vec![
+            Unit {
+                id: id(40),
+                title: "A".into(),
+                blocks: vec![Block {
+                    id: id(41),
+                    kind: "action".into(),
+                    content: vec![text("x")],
+                }],
+            },
+            Unit {
+                id: id(42),
+                title: "B".into(),
+                blocks: vec![],
+            },
+        ];
+        let ch = p
+            .apply(&Command::SetUnits {
+                script: id(2),
+                units: units.clone(),
+            })
+            .unwrap();
+        assert_eq!(ch.len(), 1);
+        // repetir o mesmo estado não gera mudança (nem passo de undo)
+        let ch = p
+            .apply(&Command::SetUnits {
+                script: id(2),
+                units: units.clone(),
+            })
+            .unwrap();
+        assert!(ch.is_empty());
+        // ids repetidos entre cenas e blocos inválidos são recusados e nada muda
+        let snap = p.clone();
+        let mut dup = units.clone();
+        dup[1].id = id(40);
+        assert_eq!(
+            p.apply(&Command::SetUnits {
+                script: id(2),
+                units: dup
+            })
+            .unwrap_err(),
+            DomainError::Duplicate(id(40))
+        );
+        let mut bad = units.clone();
+        bad[0].blocks[0].kind = "panel".into();
+        assert!(p
+            .apply(&Command::SetUnits {
+                script: id(2),
+                units: bad
+            })
+            .is_err());
+        assert_eq!(p, snap);
+    }
+
+    #[test]
+    fn mentions_of_trashed_entities_can_still_be_saved() {
+        let mut p = base();
+        p.apply(&Command::Delete { id: id(1) }).unwrap();
+        let units = vec![Unit {
+            id: id(3),
+            title: "x".into(),
+            blocks: vec![Block {
+                id: id(4),
+                kind: "character".into(),
+                content: vec![Inline::Ref { target: id(1) }, text(" ")],
+            }],
+        }];
+        p.apply(&Command::SetUnits {
+            script: id(2),
+            units,
+        })
+        .unwrap();
+        // mas uma referência a um ID que nunca existiu continua a ser erro
+        let bad = vec![Unit {
+            id: id(3),
+            title: "x".into(),
+            blocks: vec![Block {
+                id: id(4),
+                kind: "character".into(),
+                content: vec![Inline::Ref { target: id(999) }],
+            }],
+        }];
+        assert_eq!(
+            p.apply(&Command::SetUnits {
+                script: id(2),
+                units: bad
+            })
+            .unwrap_err(),
+            DomainError::NotFound(id(999))
+        );
+    }
+
+    #[test]
+    fn mind_map_edit_remove_and_labels() {
+        let mut p = Project::new("t");
+        p.apply(&Command::CreateCharacter {
+            id: id(10),
+            name: "Maria".into(),
+        })
+        .unwrap();
+        p.apply(&Command::CreateMindMap {
+            id: id(1),
+            name: "Mapa".into(),
+        })
+        .unwrap();
+        let add = |p: &mut Project, node: u128, target: NodeTarget| {
+            p.apply(&Command::AddMindNode {
+                map: id(1),
+                node: id(node),
+                target,
+                x: 0.0,
+                y: 0.0,
+            })
+            .unwrap();
+        };
+        add(&mut p, 2, NodeTarget::Ref { entity: id(10) });
+        add(
+            &mut p,
+            3,
+            NodeTarget::Free {
+                text: "ideia".into(),
+            },
+        );
+        p.apply(&Command::AddMindEdge {
+            map: id(1),
+            edge: id(4),
+            from: id(2),
+            to: id(3),
+            label: None,
+        })
+        .unwrap();
+        p.apply(&Command::SetMindEdgeLabel {
+            map: id(1),
+            edge: id(4),
+            label: Some("conhece".into()),
+        })
+        .unwrap();
+        p.apply(&Command::SetMindNodeText {
+            map: id(1),
+            node: id(3),
+            text: "outra".into(),
+        })
+        .unwrap();
+        // O mapa conta como "aparece em" da personagem.
+        assert_eq!(p.backlinks(id(10)).len(), 1);
+        // Tirar um nó leva as ligações dele; a entidade fica intacta.
+        p.apply(&Command::RemoveMindNode {
+            map: id(1),
+            node: id(2),
+        })
+        .unwrap();
+        match p.resolve(id(1)) {
+            Resolved::Live(Entity::MindMap(m)) => {
+                assert_eq!(m.nodes.len(), 1);
+                assert!(m.edges.is_empty());
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(p.resolve(id(10)), Resolved::Live(_)));
+        assert!(p.backlinks(id(10)).is_empty());
+        // Texto de nós de referência não se edita: o nome vem da ficha.
+        add(&mut p, 5, NodeTarget::Ref { entity: id(10) });
+        assert!(p
+            .apply(&Command::SetMindNodeText {
+                map: id(1),
+                node: id(5),
+                text: "x".into()
+            })
+            .is_err());
+    }
+
+    #[test]
+    fn purge_only_from_trash_and_location_gallery() {
+        let mut p = Project::new("t");
+        p.apply(&Command::CreateLocation {
+            id: id(1),
+            name: "Praia".into(),
+        })
+        .unwrap();
+        p.apply(&Command::AddMedia {
+            id: id(2),
+            hash: "ab".repeat(32),
+            name: "praia.png".into(),
+            mime: "image/png".into(),
+        })
+        .unwrap();
+        p.apply(&Command::AddToGallery {
+            owner: id(1),
+            media: id(2),
+            section: GallerySection::References,
+        })
+        .unwrap();
+        match p.resolve(id(1)) {
+            Resolved::Live(Entity::Location(l)) => assert_eq!(l.gallery.len(), 1),
+            other => panic!("{other:?}"),
+        }
+        assert!(p.backlinks(id(2)).iter().any(|b| b.place == Place::Gallery));
+        assert_eq!(
+            p.apply(&Command::Purge { id: id(1) }).unwrap_err(),
+            DomainError::NotInTrash(id(1))
+        );
+        p.apply(&Command::Delete { id: id(1) }).unwrap();
+        p.apply(&Command::Purge { id: id(1) }).unwrap();
+        assert!(matches!(p.resolve(id(1)), Resolved::Unknown));
+    }
+
+    #[test]
+    fn groups_move_their_nodes_in_one_step_and_edges_default_to_arrows() {
+        let mut p = Project::new("t");
+        p.apply(&Command::CreateMindMap {
+            id: id(1),
+            name: "Mapa".into(),
+        })
+        .unwrap();
+        for (n, x) in [(2u128, 10.0), (3, 600.0)] {
+            p.apply(&Command::AddMindNode {
+                map: id(1),
+                node: id(n),
+                target: NodeTarget::Free { text: "i".into() },
+                x,
+                y: 10.0,
+            })
+            .unwrap();
+        }
+        p.apply(&Command::AddMindGroup {
+            map: id(1),
+            group: id(9),
+            name: " Acto 1 ".into(),
+            x: 0.0,
+            y: 0.0,
+            w: 300.0,
+            h: 200.0,
+        })
+        .unwrap();
+        p.apply(&Command::AddMindEdge {
+            map: id(1),
+            edge: id(4),
+            from: id(2),
+            to: id(3),
+            label: None,
+        })
+        .unwrap();
+        let ch = p
+            .apply(&Command::MoveMindGroup {
+                map: id(1),
+                group: id(9),
+                x: 100.0,
+                y: 50.0,
+            })
+            .unwrap();
+        assert_eq!(ch.len(), 1, "um único passo de histórico");
+        let Resolved::Live(Entity::MindMap(m)) = p.resolve(id(1)) else {
+            panic!()
+        };
+        assert_eq!(m.groups[0].name, "Acto 1");
+        assert_eq!(
+            (m.nodes[0].x, m.nodes[0].y),
+            (110.0, 60.0),
+            "o nó de dentro foi com o grupo"
+        );
+        assert_eq!(
+            (m.nodes[1].x, m.nodes[1].y),
+            (600.0, 10.0),
+            "o nó de fora ficou"
+        );
+        assert!(m.edges[0].directed);
+        p.apply(&Command::SetMindEdgeDirected {
+            map: id(1),
+            edge: id(4),
+            directed: false,
+        })
+        .unwrap();
+        p.apply(&Command::ResizeMindGroup {
+            map: id(1),
+            group: id(9),
+            w: 10.0,
+            h: 10.0,
+        })
+        .unwrap();
+        let Resolved::Live(Entity::MindMap(m)) = p.resolve(id(1)) else {
+            panic!()
+        };
+        assert!(!m.edges[0].directed);
+        assert_eq!(
+            (m.groups[0].w, m.groups[0].h),
+            (MindGroup::MIN_W, MindGroup::MIN_H)
+        );
+        p.apply(&Command::RemoveMindGroup {
+            map: id(1),
+            group: id(9),
+        })
+        .unwrap();
+        assert_eq!(
+            p.apply(&Command::RemoveMindGroup {
+                map: id(1),
+                group: id(9)
+            })
+            .unwrap_err(),
+            DomainError::GroupNotFound(id(9))
+        );
+        let Resolved::Live(Entity::MindMap(m)) = p.resolve(id(1)) else {
+            panic!()
+        };
+        assert_eq!(m.nodes.len(), 2, "tirar o grupo não apaga os nós");
+    }
+
+    #[test]
+    fn old_maps_without_groups_or_directed_still_load() {
+        let old = r#"{"name":"Velho","nodes":[],"edges":[{"id":"00000000-0000-7000-8000-000000000001","from":"00000000-0000-7000-8000-000000000002","to":"00000000-0000-7000-8000-000000000003","label":null}]}"#;
+        let m: MindMap = serde_json::from_str(old).unwrap();
+        assert!(m.groups.is_empty());
+        assert!(m.edges[0].directed);
+    }
+
+    #[test]
+    fn tags_are_normalized_undoable_per_entry_and_old_entries_load() {
+        let mut p = Project::new("t");
+        p.apply(&Command::CreateCharacter {
+            id: id(1),
+            name: "Maria".into(),
+        })
+        .unwrap();
+        let ch = p
+            .apply(&Command::SetTags {
+                id: id(1),
+                tags: vec![
+                    " Protagonista ".into(),
+                    "protagonista".into(),
+                    "".into(),
+                    "Ato   1".into(),
+                ],
+            })
+            .unwrap();
+        assert_eq!(ch.len(), 1);
+        assert_eq!(
+            p.entries().find(|(i, _)| **i == id(1)).unwrap().1.tags,
+            vec!["Ato 1", "Protagonista"]
+        );
+        assert!(
+            p.apply(&Command::SetTags {
+                id: id(1),
+                tags: vec!["Ato 1".into(), "Protagonista".into()]
+            })
+            .unwrap()
+            .is_empty(),
+            "o mesmo conjunto não é mudança"
+        );
+        p.apply(&Command::AddMedia {
+            id: id(5),
+            hash: "ab".repeat(32),
+            name: "a.png".into(),
+            mime: "image/png".into(),
+        })
+        .unwrap();
+        assert!(p
+            .apply(&Command::SetTags {
+                id: id(5),
+                tags: vec!["x".into()]
+            })
+            .is_err());
+        let old = r#"{"rev":1,"deleted":false,"entity":{"entity":"note","title":"n","body":""}}"#;
+        let e: Entry = serde_json::from_str(old).unwrap();
+        assert!(e.tags.is_empty());
+    }
+
+    #[test]
+    fn presentations_reference_project_things_and_count_as_backlinks() {
+        let mut p = Project::new("t");
+        p.apply(&Command::CreateCharacter {
+            id: id(1),
+            name: "Maria".into(),
+        })
+        .unwrap();
+        p.apply(&Command::AddMedia {
+            id: id(2),
+            hash: "cd".repeat(32),
+            name: "m.png".into(),
+            mime: "image/png".into(),
+        })
+        .unwrap();
+        p.apply(&Command::CreatePresentation {
+            id: id(3),
+            name: "Pitch".into(),
+        })
+        .unwrap();
+        let slide = |sid: u128, items: Vec<SlideItem>| Slide {
+            id: id(sid),
+            layout: SlideLayout::Grid,
+            title: "S".into(),
+            items,
+        };
+        p.apply(&Command::SetSlides {
+            id: id(3),
+            slides: vec![slide(
+                10,
+                vec![
+                    SlideItem::Entity { target: id(1) },
+                    SlideItem::Image { media: id(2) },
+                    SlideItem::Text {
+                        text: "olá".into()
+                    },
+                ],
+            )],
+        })
+        .unwrap();
+        assert!(p
+            .backlinks(id(1))
+            .iter()
+            .any(|b| matches!(b.place, Place::Slide { .. })));
+        assert!(p
+            .backlinks(id(2))
+            .iter()
+            .any(|b| matches!(b.place, Place::Slide { .. })));
+        // só imagens (media) e coisas que existem
+        assert_eq!(
+            p.apply(&Command::SetSlides {
+                id: id(3),
+                slides: vec![slide(11, vec![SlideItem::Image { media: id(1) }])]
+            })
+            .unwrap_err(),
+            DomainError::NotAnImage(id(1))
+        );
+        assert_eq!(
+            p.apply(&Command::SetSlides {
+                id: id(3),
+                slides: vec![slide(11, vec![SlideItem::Entity { target: id(99) }])]
+            })
+            .unwrap_err(),
+            DomainError::NotFound(id(99))
+        );
+        assert!(
+            p.apply(&Command::SetSlides {
+                id: id(3),
+                slides: vec![slide(11, vec![]), slide(11, vec![])]
+            })
+            .is_err(),
+            "ids de slide repetidos"
+        );
+        // apagar a personagem não parte a apresentação: o slide fica com a referência "em falta"
+        p.apply(&Command::Delete { id: id(1) }).unwrap();
+        assert!(matches!(
+            p.resolve(id(3)),
+            Resolved::Live(Entity::Presentation(_))
+        ));
     }
 }

@@ -1,4 +1,4 @@
-use crate::{Block, GallerySection, Id, Inline, NodeTarget, ScriptKind};
+use crate::{Block, GallerySection, Id, Inline, NodeTarget, ScriptKind, Slide, Unit};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +35,20 @@ pub enum Command {
         id: Id,
         name: String,
     },
+    CreatePresentation {
+        id: Id,
+        name: String,
+    },
+    /// Substitui todos os slides de uma vez: um único passo de undo, com as referências validadas.
+    SetSlides {
+        id: Id,
+        slides: Vec<Slide>,
+    },
+    /// Etiquetas de qualquer item (personagem, local, nota, guião, mapa, apresentação).
+    SetTags {
+        id: Id,
+        tags: Vec<String>,
+    },
     AddMedia {
         id: Id,
         hash: String,
@@ -52,13 +66,24 @@ pub enum Command {
         description: Option<String>,
         arc: Option<String>,
     },
+    UpdateLocation {
+        id: Id,
+        description: Option<String>,
+    },
+    UpdateNote {
+        id: Id,
+        body: Option<String>,
+    },
     AddToGallery {
-        character: Id,
+        /// Personagem ou local. (`character` é o nome antigo do campo.)
+        #[serde(alias = "character")]
+        owner: Id,
         media: Id,
         section: GallerySection,
     },
     RemoveFromGallery {
-        character: Id,
+        #[serde(alias = "character")]
+        owner: Id,
         media: Id,
     },
 
@@ -73,6 +98,11 @@ pub enum Command {
         script: Id,
         unit: Id,
         blocks: Vec<Block>,
+    },
+    /// Substitui toda a estrutura do guião (cenas e blocos). É o que o editor contínuo envia.
+    SetUnits {
+        script: Id,
+        units: Vec<Unit>,
     },
     RemoveUnit {
         script: Id,
@@ -117,6 +147,66 @@ pub enum Command {
         node: Id,
         entity: Id,
         to: PromoteTo,
+    },
+
+    RemoveMindNode {
+        map: Id,
+        node: Id,
+    },
+    RemoveMindEdge {
+        map: Id,
+        edge: Id,
+    },
+    SetMindNodeText {
+        map: Id,
+        node: Id,
+        text: String,
+    },
+    SetMindEdgeLabel {
+        map: Id,
+        edge: Id,
+        label: Option<String>,
+    },
+    SetMindEdgeDirected {
+        map: Id,
+        edge: Id,
+        directed: bool,
+    },
+    AddMindGroup {
+        map: Id,
+        group: Id,
+        name: String,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+    },
+    /// Move a moldura e, no mesmo passo de histórico, os nós que estavam dentro dela.
+    MoveMindGroup {
+        map: Id,
+        group: Id,
+        x: f64,
+        y: f64,
+    },
+    ResizeMindGroup {
+        map: Id,
+        group: Id,
+        w: f64,
+        h: f64,
+    },
+    RenameMindGroup {
+        map: Id,
+        group: Id,
+        name: String,
+    },
+    /// Tira a moldura; os nós ficam onde estão.
+    RemoveMindGroup {
+        map: Id,
+        group: Id,
+    },
+    /// Apaga de vez uma entidade que já está no lixo (as referências passam a "em falta").
+    Purge {
+        id: Id,
     },
 
     /// Soft delete: a entidade vai para o lixo e as referências ficam "em falta".

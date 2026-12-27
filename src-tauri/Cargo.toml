@@ -8,9 +8,8 @@ edition = "2021"
 
 [dependencies]
 tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
 app-core = { path = "../crates/app-core" }
-persist-fs = { path = "../crates/persist-fs" }
-store = { path = "../crates/store" }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

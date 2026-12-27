@@ -1,40 +1,55 @@
 //! Servidor local de desenvolvimento: mesma API que o shell Tauri, por HTTP em 127.0.0.1.
-//! Uso: dev-server <pasta-do-projeto> [--port 8787] [--static ui/dist]
+//! Uso: dev-server [<pasta-do-projeto>] [--root <pasta-dos-projetos>] [--port 8787] [--static ui/dist]
 
-use app_core::Session;
-use persist_fs::FolderRepo;
+use app_core::Host;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use store::{ProjectRepository, Store};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 const MAX_BODY: u64 = 80 * 1024 * 1024;
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let project_dir = PathBuf::from(args.next().unwrap_or_else(|| "projeto".into()));
-    let (mut port, mut static_dir) = (8787u16, None::<PathBuf>);
+    let (mut port, mut static_dir, mut root, mut project) = (
+        8787u16,
+        None::<PathBuf>,
+        PathBuf::from("projetos"),
+        None::<PathBuf>,
+    );
     while let Some(a) = args.next() {
         match a.as_str() {
             "--port" => port = args.next().and_then(|p| p.parse().ok()).unwrap_or(port),
             "--static" => static_dir = args.next().map(PathBuf::from),
+            "--root" => root = args.next().map(PathBuf::from).unwrap_or(root),
+            other if !other.starts_with("--") => project = Some(PathBuf::from(other)),
             other => eprintln!("argumento ignorado: {other}"),
         }
     }
 
-    let repo = FolderRepo::new(&project_dir);
-    let store = if repo.load().expect("não consegui ler o projeto").is_some() {
-        Store::open(repo)
-    } else {
-        Store::create(repo, "Novo projeto")
+    // Em desenvolvimento o estado fica ao lado da pasta de projetos, sem tocar no resto do sistema.
+    let mut session = Host::new(&root, root.join(".estado.json"));
+    match project {
+        // Pasta dada à mão: abre-a, ou cria-a se for nova (como antes).
+        Some(dir) => {
+            if session.open_dir(&dir).is_err() {
+                std::fs::create_dir_all(&dir).expect("não consegui criar a pasta");
+                let name = dir
+                    .file_name()
+                    .map_or("Novo projeto".into(), |n| n.to_string_lossy().to_string());
+                session
+                    .create_at(&dir, &name)
+                    .expect("não consegui criar o projeto");
+            }
+        }
+        None => {
+            session.reopen_last();
+        }
     }
-    .expect("não consegui abrir o projeto");
-    let mut session = Session::new(store);
 
     let server = Server::http(("127.0.0.1", port)).expect("porta ocupada");
     eprintln!(
-        "dev-server em http://127.0.0.1:{port}  projeto: {}",
-        project_dir.display()
+        "dev-server em http://127.0.0.1:{port}  projetos: {}",
+        root.display()
     );
 
     for mut req in server.incoming_requests() {

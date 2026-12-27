@@ -2,14 +2,18 @@
   import { project } from '../lib/project.svelte';
   import { nav } from '../lib/nav.svelte';
   import { assetUrl } from '../lib/backend';
-  import type { Character } from '../lib/types';
+  import type { Character, Location, Note } from '../lib/types';
 
   const entry = $derived(nav.peekId ? project.byId.get(nav.peekId) : undefined);
-  const ch = $derived(entry && entry.entity.entity === 'character' ? (entry.entity as Character) : null);
-  const thumbs = $derived((ch?.gallery ?? []).map((g) => project.media(g.media)).filter((m) => m !== null).slice(0, 6));
+  const e = $derived(entry && !entry.deleted ? entry.entity : null);
+  const kind = $derived(e?.entity ?? null);
+  const title = $derived(e ? project.nameOf(entry!.id) : null);
+  const gallery = $derived(e && (e.entity === 'character' || e.entity === 'location') ? (e as Character | Location).gallery : []);
+  const thumbs = $derived(gallery.map((g) => project.media(g.media)).filter((m) => m !== null).slice(0, 6));
+  const noun = $derived(kind === 'location' ? 'local' : kind === 'note' ? 'nota' : 'personagem');
 
-  function key(e: KeyboardEvent) {
-    if (e.key === 'Escape') nav.peekId = null;
+  function key(ev: KeyboardEvent) {
+    if (ev.key === 'Escape') nav.peekId = null;
   }
 </script>
 
@@ -18,21 +22,31 @@
 {#if nav.peekId}
   <aside class="peek" aria-label="Ficha rápida">
     <header>
-      <h3>{ch?.name ?? 'Em falta'}</h3>
+      <h3>{title ?? 'Em falta'}</h3>
       <button class="btn icon" aria-label="Fechar" onclick={() => (nav.peekId = null)}>×</button>
     </header>
-    {#if ch && entry && !entry.deleted}
+    {#if e && kind}
       {#if thumbs.length}
         <div class="peek-grid">
           {#each thumbs as m}<img src={assetUrl(m!.hash)} alt={m!.name} />{/each}
         </div>
       {/if}
-      {#if ch.description}<h4>Descrição</h4><p>{ch.description}</p>{/if}
-      {#if ch.arc}<h4>Arco</h4><p>{ch.arc}</p>{/if}
-      {#if !ch.description && !ch.arc && !thumbs.length}<p class="muted">Ficha ainda vazia.</p>{/if}
-      <button class="btn primary" onclick={() => { nav.openCharacter(nav.peekId!); nav.peekId = null; }}>Abrir ficha</button>
+      {#if kind === 'character'}
+        {@const c = e as Character}
+        {#if c.description}<h4>Descrição</h4><p>{c.description}</p>{/if}
+        {#if c.arc}<h4>Arco</h4><p>{c.arc}</p>{/if}
+        {#if !c.description && !c.arc && !thumbs.length}<p class="muted">Ficha ainda vazia.</p>{/if}
+      {:else if kind === 'location'}
+        {@const l = e as Location}
+        {#if l.description}<h4>Descrição</h4><p>{l.description}</p>{/if}
+        {#if !l.description && !thumbs.length}<p class="muted">Ficha ainda vazia.</p>{/if}
+      {:else if kind === 'note'}
+        {@const n = e as Note}
+        <p>{n.body || 'Nota vazia.'}</p>
+      {/if}
+      <button class="btn primary" onclick={() => { nav.openEntity(nav.peekId!, kind); nav.peekId = null; }}>Abrir {noun === 'personagem' ? 'ficha' : noun}</button>
     {:else}
-      <p class="muted">Esta personagem está no lixo ou foi apagada. Podes restaurá-la com “Desfazer”.</p>
+      <p class="muted">Isto está no lixo ou foi apagado. Podes restaurá-lo no separador Lixo ou com “Desfazer”.</p>
     {/if}
   </aside>
 {/if}

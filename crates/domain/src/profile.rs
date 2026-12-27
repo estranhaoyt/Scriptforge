@@ -23,7 +23,8 @@ pub struct Profile {
 
 impl Profile {
     pub fn allows(&self, kind: &str) -> bool {
-        self.block_kinds.contains(&kind)
+        // "audio" foi o tipo de bloco genérico dos vídeos antes de haver fala e voz off; projetos antigos mantêm-se válidos.
+        self.block_kinds.contains(&kind) || (self.unit_label == "Segmento" && kind == "audio")
     }
 }
 
@@ -57,19 +58,50 @@ impl ScriptKind {
             },
             ScriptKind::Comic => Profile {
                 unit_label: "Página",
-                block_kinds: &["panel", "caption", "dialogue", "sfx"],
+                block_kinds: &[
+                    "panel",
+                    "character",
+                    "dialogue",
+                    "thought",
+                    "caption",
+                    "sfx",
+                    "note",
+                ],
             },
             ScriptKind::Stage => Profile {
                 unit_label: "Ato",
-                block_kinds: &["act_heading", "stage_direction", "character", "dialogue"],
+                block_kinds: &[
+                    "act_heading",
+                    "stage_direction",
+                    "character",
+                    "parenthetical",
+                    "dialogue",
+                ],
             },
             ScriptKind::Video => Profile {
                 unit_label: "Segmento",
-                block_kinds: &["visual", "audio", "note"],
+                block_kinds: &[
+                    "visual",
+                    "character",
+                    "dialogue",
+                    "narration",
+                    "on_screen_text",
+                    "music",
+                    "sfx",
+                    "note",
+                ],
             },
             ScriptKind::Radio => Profile {
                 unit_label: "Segmento",
-                block_kinds: &["cue", "narration", "character", "dialogue", "sfx", "music"],
+                block_kinds: &[
+                    "cue",
+                    "narration",
+                    "character",
+                    "parenthetical",
+                    "dialogue",
+                    "sfx",
+                    "music",
+                ],
             },
         }
     }

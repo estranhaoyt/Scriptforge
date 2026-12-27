@@ -2,7 +2,26 @@ use crate::{ProjectRepository, RepoError};
 use domain::{Change, Command, DomainError, Id, Project};
 use thiserror::Error;
 
-const MAX_UNDO: usize = 500;
+/// Limites do histórico: muitos passos, mas com teto de memória (cada passo guarda cópias
+/// das entidades que mudou, e um guião longo é uma entidade grande).
+const DEFAULT_MAX_STEPS: usize = 10_000;
+const DEFAULT_MAX_BYTES: usize = 256 * 1024 * 1024;
+
+struct Group {
+    changes: Vec<Change>,
+    bytes: usize,
+}
+
+fn weigh(changes: &[Change]) -> usize {
+    let size = |e: &Option<domain::Entry>| {
+        e.as_ref()
+            .map_or(0, |e| serde_json::to_vec(e).map_or(0, |v| v.len()))
+    };
+    changes
+        .iter()
+        .map(|c| size(&c.before) + size(&c.after))
+        .sum()
+}
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -34,8 +53,11 @@ type Listener = Box<dyn FnMut(&Event) + Send>;
 pub struct Store<R: ProjectRepository> {
     project: Project,
     repo: R,
-    undo: Vec<Vec<Change>>,
-    redo: Vec<Vec<Change>>,
+    undo: Vec<Group>,
+    undo_bytes: usize,
+    redo: Vec<Group>,
+    max_steps: usize,
+    max_bytes: usize,
     listeners: Vec<Listener>,
 }
 
@@ -57,7 +79,10 @@ impl<R: ProjectRepository> Store<R> {
             project,
             repo,
             undo: vec![],
+            undo_bytes: 0,
             redo: vec![],
+            max_steps: DEFAULT_MAX_STEPS,
+            max_bytes: DEFAULT_MAX_BYTES,
             listeners: vec![],
         }
     }
@@ -67,6 +92,30 @@ impl<R: ProjectRepository> Store<R> {
     }
     pub fn repo(&self) -> &R {
         &self.repo
+    }
+    /// Quantos passos há para desfazer (e para refazer).
+    pub fn history_len(&self) -> (usize, usize) {
+        (self.undo.len(), self.redo.len())
+    }
+    /// Só para testes e definições avançadas.
+    pub fn set_history_limits(&mut self, max_steps: usize, max_bytes: usize) {
+        self.max_steps = max_steps.max(1);
+        self.max_bytes = max_bytes.max(1);
+        self.trim();
+    }
+    fn push_undo(&mut self, g: Group) {
+        self.undo_bytes += g.bytes;
+        self.undo.push(g);
+        self.trim();
+    }
+    /// Descarta os passos mais antigos até caber no orçamento (o mais recente fica sempre).
+    fn trim(&mut self) {
+        while self.undo.len() > 1
+            && (self.undo.len() > self.max_steps || self.undo_bytes > self.max_bytes)
+        {
+            let old = self.undo.remove(0);
+            self.undo_bytes -= old.bytes;
+        }
     }
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
@@ -104,10 +153,11 @@ impl<R: ProjectRepository> Store<R> {
             origin: Origin::Command,
         };
         if !all.is_empty() {
-            self.undo.push(all);
-            if self.undo.len() > MAX_UNDO {
-                self.undo.remove(0);
-            }
+            let bytes = weigh(&all);
+            self.push_undo(Group {
+                changes: all,
+                bytes,
+            });
             self.redo.clear();
         }
         self.emit(&event);
@@ -118,15 +168,17 @@ impl<R: ProjectRepository> Store<R> {
         let Some(group) = self.undo.pop() else {
             return Ok(None);
         };
-        let inverse: Vec<Change> = group.iter().rev().map(Change::inverted).collect();
-        self.project.revert_changes(&group);
+        self.undo_bytes -= group.bytes;
+        let inverse: Vec<Change> = group.changes.iter().rev().map(Change::inverted).collect();
+        self.project.revert_changes(&group.changes);
         if let Err(e) = self.repo.write_changes(&inverse) {
-            self.project.apply_changes(&group);
+            self.project.apply_changes(&group.changes);
+            self.undo_bytes += group.bytes;
             self.undo.push(group);
             return Err(e.into());
         }
         let event = Event {
-            changed: ids(&group),
+            changed: ids(&group.changes),
             origin: Origin::Undo,
         };
         self.redo.push(group);
@@ -138,17 +190,17 @@ impl<R: ProjectRepository> Store<R> {
         let Some(group) = self.redo.pop() else {
             return Ok(None);
         };
-        self.project.apply_changes(&group);
-        if let Err(e) = self.repo.write_changes(&group) {
-            self.project.revert_changes(&group);
+        self.project.apply_changes(&group.changes);
+        if let Err(e) = self.repo.write_changes(&group.changes) {
+            self.project.revert_changes(&group.changes);
             self.redo.push(group);
             return Err(e.into());
         }
         let event = Event {
-            changed: ids(&group),
+            changed: ids(&group.changes),
             origin: Origin::Redo,
         };
-        self.undo.push(group);
+        self.push_undo(group);
         self.emit(&event);
         Ok(Some(event))
     }
@@ -319,5 +371,58 @@ mod tests {
             reloaded.resolve(id(1)),
             Resolved::Live(Entity::Character(_))
         ));
+    }
+
+    #[test]
+    fn history_is_capped_by_steps_and_by_bytes_but_keeps_the_latest() {
+        let mut s = store();
+        s.set_history_limits(3, usize::MAX);
+        for n in 0..10u128 {
+            s.dispatch(Command::CreateNote {
+                id: id(100 + n),
+                title: format!("n{n}"),
+            })
+            .unwrap();
+        }
+        assert_eq!(s.history_len().0, 3);
+        s.undo().unwrap();
+        assert_eq!(name_of(&s, id(109)), "?");
+        assert_eq!(name_of(&s, id(108)), "n8");
+
+        let mut s = store();
+        s.set_history_limits(usize::MAX, 1); // orçamento minúsculo: guarda só o passo mais recente
+        s.dispatch(Command::CreateNote {
+            id: id(1),
+            title: "a".into(),
+        })
+        .unwrap();
+        s.dispatch(Command::CreateNote {
+            id: id(2),
+            title: "b".into(),
+        })
+        .unwrap();
+        assert_eq!(s.history_len().0, 1);
+        s.undo().unwrap();
+        assert_eq!(name_of(&s, id(2)), "?");
+        assert_eq!(name_of(&s, id(1)), "a");
+    }
+
+    #[test]
+    fn redoing_a_step_after_trimming_keeps_budget_consistent() {
+        let mut s = store();
+        s.set_history_limits(2, usize::MAX);
+        for n in 0..4u128 {
+            s.dispatch(Command::CreateNote {
+                id: id(n + 1),
+                title: "x".into(),
+            })
+            .unwrap();
+        }
+        s.undo().unwrap();
+        s.undo().unwrap();
+        assert!(!s.can_undo());
+        s.redo().unwrap();
+        s.redo().unwrap();
+        assert_eq!(s.history_len(), (2, 0));
     }
 }
