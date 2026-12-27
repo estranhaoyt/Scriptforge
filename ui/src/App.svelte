@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { importer } from './lib/importer.svelte';
+  import ImportDialog from './components/ImportDialog.svelte';
   import { onMount } from 'svelte';
   import ScriptView from './components/ScriptView.svelte';
   import CharactersView from './components/CharactersView.svelte';
@@ -104,6 +106,7 @@
           <strong class="project-name">{project.snap.name}</strong>
         </div>
         <div class="row">
+          <button class="btn ghost-solid" onclick={() => importer.start()} title="Importar Starc, Fountain ou txt">Importar</button>
           <button class="btn ghost-solid" onclick={() => tour.start()} title="Rever o tutorial">Tutorial</button>
           <button class="btn" disabled={!project.snap.can_undo} onclick={() => project.undo()}>Desfazer</button>
           <button class="btn" disabled={!project.snap.can_redo} onclick={() => project.redo()}>Refazer</button>
@@ -124,6 +127,7 @@
     <Peek />
   </div>
   <Search />
+  {#if importer.open}<ImportDialog />{/if}
 {/if}
 <Tour />
 <Toast />

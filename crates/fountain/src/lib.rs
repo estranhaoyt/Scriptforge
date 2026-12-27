@@ -1,4 +1,4 @@
-//! Exportação para Fountain (https://fountain.io). A importação fica para a Fase 4.
+//! Exportação para Fountain (https://fountain.io). A importação está em `importers`.
 
 use domain::{Entity, Id, Inline, Project, Resolved, ScriptKind};
 use thiserror::Error;

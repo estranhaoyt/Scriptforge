@@ -42,6 +42,8 @@ jobs:
         working-directory: ui
 
       - name: Build installer
+        # bash: no PowerShell a vírgula é o operador de lista e o valor chega como "nsis msi"
+        shell: bash
         run: tauri build --bundles nsis,msi
 
       - name: Upload installers

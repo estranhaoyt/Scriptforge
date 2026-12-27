@@ -2,7 +2,7 @@
 
 Aplicação de escrita de guiões, offline primeiro, modular de raiz. Arquitetura no documento "Arquitetura da aplicação de guiões".
 
-## Estado: Fase 3 concluída
+## Estado: Fase 4 concluída
 
 | Parte | O que faz |
 |---|---|
@@ -32,7 +32,12 @@ Aplicação de escrita de guiões, offline primeiro, modular de raiz. Arquitetur
 - Quadro de cenas: cartões e linha do tempo, reordenar por arrastar (um passo de histórico), destacar onde aparece uma personagem ou local.
 - Apresentações e moodboards: slides com fichas, imagens e texto; disposições Título, Grelha e Destaque; modo apresentar (setas, Esc). Os slides apontam para as fichas por ID, por isso acompanham as mudanças; "Aparece em" mostra as apresentações.
 - Estatísticas calculadas a partir do estado: quem fala mais, onde se passa a ação, palavras e tempo estimado.
-- Tutorial interativo no primeiro arranque; exportar `.fountain`.
+- Importar (botão **Importar** na barra de cima, ou **Importar ficheiro…** no lançador, que cria um projeto novo):
+  - **Starc** (`.starc`): guiões de filme/série, BD, rádio e teatro, personagens e locais (com descrição e fotos, que vão para as galerias) e notas. Mapas mentais, galerias, apresentações e mundos do Starc não são importados (o diálogo avisa).
+  - **Fountain** (`.fountain`) e **texto** (`.txt`, UTF-8 ou Windows-1252).
+  - Os nomes nos diálogos e os locais dos cabeçalhos ligam-se às fichas **por ID**; se já existir uma «Maria», é reutilizada. Tudo entra numa só transação: um Desfazer reverte a importação inteira.
+- Exportar **PDF** (A4, Courier, acentos, folha de rosto, numeração) e `.fountain`.
+- Tutorial interativo no primeiro arranque.
 
 ## Correr
 ```
@@ -43,6 +48,7 @@ node e2e/e2e3.js     # projetos, rótulos, escrita, undo (porta 8788, --root vaz
 node e2e/e2e4.js     # fase 2: locais, notas, mapa mental, lixo (porta 8789, projeto novo)
 node e2e/e2e5.js     # mapa mental: toque, grupos, setas opcionais (porta 8790, projeto novo)
 node e2e/e2e6.js     # fase 3: etiquetas, Ctrl+K, quadro, estatísticas, apresentações (porta 8791, projeto novo)
+node e2e/e2e7.js     # fase 4: importar Starc/Fountain/txt, PDF (porta 8792, `--root` novo; correr com LC_ALL=C.UTF-8)
 node e2e/tour.js     # tutorial (porta 8787, projeto novo)
 cd src-tauri && cargo install tauri-cli --version "^2" && cargo tauri dev
 ```
@@ -54,5 +60,6 @@ Faz push do repositório para o GitHub. Em **Actions → Build Windows → Run w
 ## Limites conhecidos
 - O diálogo nativo de "Abrir pasta…" abre no desktop, mas só foi verificado até à janela (sem sessão gráfica completa); se falhar, o lançador mostra um campo para colar o caminho.
 - Mapa mental: sem undo separado para o zoom/posição da vista; sem agrupar por seleção múltipla.
-- Importadores (Starc, Fountain, txt) e exportação PDF: Fase 4.
-- Só filme e série exportam Fountain; os outros perfis ainda sem campos próprios (timecode, sílabas por segundo...).
+- O importador de Starc foi escrito a partir do código-fonte do Starc 0.8 e testado com um projeto sintético que segue esse formato; ainda **não foi testado com um `.starc` real**. Se algo vier errado, envia o ficheiro.
+- PDF: só Courier e sem folha de rosto configurável; o layout é o mesmo para todos os tipos de guião (indentação por tipo de bloco).
+- Campos próprios de cada perfil (timecode, sílabas por segundo), exportação para Final Draft/FDX e sincronização cloud ainda não existem.

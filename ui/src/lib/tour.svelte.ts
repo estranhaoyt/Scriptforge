@@ -108,7 +108,7 @@ export const steps: Step[] = [
   {
     id: 'search',
     title: 'Pesquisa e etiquetas',
-    body: 'Ctrl+K pesquisa em todo o projeto: fichas, notas, mapas e o próprio texto dos guiões. Põe etiquetas em personagens, locais e notas para filtrar as listas e encontrar tudo mais depressa. Em Estatísticas vês quem fala mais e onde se passa a ação.',
+    body: 'Ctrl+K pesquisa em todo o projeto: fichas, notas, mapas e o próprio texto dos guiões. Põe etiquetas em personagens, locais e notas para filtrar as listas e encontrar tudo mais depressa. Em Estatísticas vês quem fala mais e onde se passa a ação. Em Importar (na barra de cima) trazes projetos do Starc, ficheiros Fountain ou texto simples.',
     target: '.topbar',
   },
   {

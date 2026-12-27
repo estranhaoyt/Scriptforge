@@ -439,3 +439,20 @@ label > input, label > select, label > textarea { font-weight: 400; color: var(-
 .present:hover .present-hud { opacity: 1; }
 .present-hud button { font: inherit; background: #2d2822; color: #f4eee3; border: 1px solid #4a4238; border-radius: 8px; padding: 4px 10px; cursor: pointer; }
 @media (max-width: 900px) { .pres-body { grid-template-columns: 110px minmax(0, 1fr); } .adder { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); } }
+
+/* ---- Importar ---- */
+.import-box { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 24px 60px rgb(30 22 10 / 0.35); padding: 18px 20px; }
+.import-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.import-head h2 { margin: 0; font-size: 18px; }
+.import-box h3 { margin: 16px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.import-scripts, .import-opts, .import-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.import-scripts li { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.import-scripts label, .import-opts label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.import-name { font-weight: 600; }
+.import-kind { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.import-hint { margin-top: 14px; font-size: 13px; }
+.import-warn { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 12%, transparent); font-size: 13px; }
+.import-ok { font-weight: 600; margin: 4px 0 8px; }
+.import-list { list-style: disc; padding-left: 20px; gap: 2px; }
+.import-foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; }
+.import-file { margin: 0; }

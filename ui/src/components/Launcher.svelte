@@ -1,5 +1,6 @@
 <script lang="ts">
   import { host } from '../lib/host.svelte';
+  import { importer } from '../lib/importer.svelte';
 
   let name = $state('');
   let input: HTMLInputElement;
@@ -10,6 +11,16 @@
     e.preventDefault();
     if (!name.trim() || host.busy) return;
     if (await host.create(name)) name = '';
+  }
+  let fileInput: HTMLInputElement;
+  /** Importar sem projeto aberto: cria um projeto com o nome do ficheiro e abre o diálogo já com ele. */
+  async function importNew(e: Event) {
+    const el = e.currentTarget as HTMLInputElement;
+    const f = el.files?.[0];
+    el.value = '';
+    if (!f) return;
+    const base = f.name.replace(/\.[^.]+$/, '').trim() || 'Projeto importado';
+    if (await host.create(base)) await importer.start(f);
   }
   let manual = $state(false);
   let typedPath = $state('');
@@ -56,6 +67,8 @@
 
     <div class="launch-foot">
       <button class="btn" type="button" onclick={browse} disabled={host.busy}>Abrir pasta…</button>
+      <button class="btn" type="button" onclick={() => fileInput.click()} disabled={host.busy}>Importar ficheiro…</button>
+      <input bind:this={fileInput} type="file" hidden accept=".starc,.fountain,.spmd,.txt,.text" onchange={importNew} aria-label="Importar ficheiro para um projeto novo" />
       {#if host.app}<span class="muted path" title={host.app.root}>Os novos ficam em {host.app.root}</span>{/if}
     </div>
     {#if manual}

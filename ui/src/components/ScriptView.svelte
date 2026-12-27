@@ -96,6 +96,18 @@
     a.click();
     URL.revokeObjectURL(url);
   }
+
+  async function exportPdf() {
+    if (!sc) return;
+    const r = await project.send<{ data_b64: string }>({ op: 'export_pdf', script: sc.id });
+    if (!r.ok || !r.data) return;
+    const bin = atob(r.data.data_b64);
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    const a = Object.assign(document.createElement('a'), { href: url, download: `${sc.script.name}.pdf` });
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 </script>
 
 {#if !sc || creating}
@@ -162,6 +174,7 @@
       <button class="btn ghost" onclick={() => editorRef?.newScene()}>+ {unitLabel}</button>
       <div class="spacer"></div>
       <button class="btn" disabled={!canExport} title={canExport ? 'Exportar para Fountain' : 'O Fountain só descreve filme e série'} onclick={exportFountain}>Exportar .fountain</button>
+      <button class="btn" title="Exportar para PDF" onclick={exportPdf}>Exportar PDF</button>
     </aside>
 
     <section class="editor-col">

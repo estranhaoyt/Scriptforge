@@ -6,7 +6,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use tiny_http::{Header, Method, Request, Response, Server};
 
-const MAX_BODY: u64 = 80 * 1024 * 1024;
+const MAX_BODY: u64 = 720 * 1024 * 1024;
 
 fn main() {
     let mut args = std::env::args().skip(1);

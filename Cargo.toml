@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/domain", "crates/store", "crates/persist-fs", "crates/fountain", "crates/app-core", "crates/dev-server"]
+members = ["crates/domain", "crates/store", "crates/persist-fs", "crates/fountain", "crates/importers", "crates/pdf-export", "crates/app-core", "crates/dev-server"]
 
 exclude = ["src-tauri"]
 
@@ -18,3 +18,5 @@ sha2 = "0.10"
 tempfile = "3"
 base64 = "0.22"
 tiny_http = "0.12"
+quick-xml = "0.37"
+rusqlite = { version = "0.32", features = ["bundled", "serialize"] }

@@ -3,7 +3,9 @@
 //! expõe-no por HTTP. A lógica fica toda aqui, nunca na interface.
 
 mod host;
+mod import;
 pub use host::Host;
+pub use import::{ImportOptions, ImportSource};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use domain::{Command, Entity, Id, Place, Resolved, ScriptKind};
@@ -35,6 +37,17 @@ pub enum Request {
     },
     Backlinks {
         id: Id,
+    },
+    ExportPdf {
+        script: Id,
+    },
+    ImportPreview {
+        source: ImportSource,
+    },
+    ImportApply {
+        source: ImportSource,
+        #[serde(default)]
+        options: ImportOptions,
     },
 }
 
@@ -182,6 +195,11 @@ impl<R: ProjectRepository> Session<R> {
                     .map_err(s)?;
                 Ok(Some(json!({ "media": id, "hash": hash, "reused": false })))
             }
+            Request::ExportPdf { script } => pdf_export::export(self.store.project(), script)
+                .map(|bytes| Some(json!({ "data_b64": STANDARD.encode(bytes) })))
+                .map_err(|e| e.to_string()),
+            Request::ImportPreview { source } => self.import_preview(source),
+            Request::ImportApply { source, options } => self.import_apply(source, options),
             Request::ExportFountain { script } => fountain::export(self.store.project(), script)
                 .map(|t| Some(json!({ "text": t })))
                 .map_err(|e| e.to_string()),

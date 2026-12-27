@@ -1,0 +1,11 @@
+[package]
+name = "importers"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+domain = { path = "../domain" }
+quick-xml.workspace = true
+rusqlite.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
