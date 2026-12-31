@@ -16,6 +16,12 @@
   import Toast from './components/Toast.svelte';
   import Tour from './components/Tour.svelte';
   import Launcher from './components/Launcher.svelte';
+  import JoinScreen from './components/JoinScreen.svelte';
+  import EndedScreen from './components/EndedScreen.svelte';
+  import DeniedScreen from './components/DeniedScreen.svelte';
+  import ShareDialog from './components/ShareDialog.svelte';
+  import Peers from './components/Peers.svelte';
+  import { collab } from './lib/collab.svelte';
   import { host } from './lib/host.svelte';
   import { tour } from './lib/tour.svelte';
   import { project } from './lib/project.svelte';
@@ -23,8 +29,14 @@
 
   onMount(() => {
     host.boot().then(() => {
-      if (host.app?.open && tour.shouldAutoStart()) tour.start();
+      // o tutorial é de quem instala a app, não de quem entra num projeto partilhado
+      if (host.app?.open && !collab.guest && tour.shouldAutoStart()) tour.start();
     });
+  });
+
+  // Onde estou a trabalhar: as outras pessoas veem-no ao lado do meu nome.
+  $effect(() => {
+    collab.setPresence({ tab: nav.tab, script: nav.scriptId });
   });
 
   // Histórico único: Ctrl+Z / Ctrl+Shift+Z (e Ctrl+Y) desfazem e refazem texto e projeto.
@@ -50,8 +62,16 @@
 
 <svelte:window onkeydowncapture={keys} />
 
-{#if !host.app}
-  <div class="loading">{host.error ?? 'A abrir…'}</div>
+{#if collab.ended}
+  <EndedScreen />
+{:else if host.joinToken}
+  <JoinScreen />
+{:else if !host.app}
+  {#if host.denied}
+    <DeniedScreen />
+  {:else}
+    <div class="loading">{host.error ?? 'A abrir…'}</div>
+  {/if}
 {:else if !host.app.open}
   <Launcher />
 {:else if !project.snap}
@@ -102,16 +122,31 @@
     <div class="main">
       <header class="topbar">
         <div class="row">
-          <button class="btn ghost-solid" onclick={() => host.close()} title="Voltar à lista de projetos">← Projetos</button>
+          {#if collab.guest}
+            <button class="btn ghost-solid" onclick={() => host.leave()} title="Sair do projeto partilhado">Sair</button>
+          {:else}
+            <button class="btn ghost-solid" onclick={() => host.close()} title="Voltar à lista de projetos">← Projetos</button>
+          {/if}
           <strong class="project-name">{project.snap.name}</strong>
         </div>
         <div class="row">
-          <button class="btn ghost-solid" onclick={() => importer.start()} title="Importar Starc, Fountain ou txt">Importar</button>
-          <button class="btn ghost-solid" onclick={() => tour.start()} title="Rever o tutorial">Tutorial</button>
+          <Peers onclick={() => (host.sharePanel = true)} />
+          {#if !collab.guest}
+            <button class="btn ghost-solid" class:sharing={collab.sharing} onclick={() => (host.sharePanel = true)} title="Escrever em conjunto com outras pessoas">
+              {collab.sharing ? `A partilhar${collab.others_online.length ? ` · ${collab.others_online.length}` : ''}` : 'Partilhar'}
+            </button>
+            <button class="btn ghost-solid" onclick={() => importer.start()} title="Importar Starc, Fountain ou txt">Importar</button>
+            <button class="btn ghost-solid" onclick={() => tour.start()} title="Rever o tutorial">Tutorial</button>
+          {/if}
           <button class="btn" disabled={!project.snap.can_undo} onclick={() => project.undo()}>Desfazer</button>
           <button class="btn" disabled={!project.snap.can_redo} onclick={() => project.redo()}>Refazer</button>
         </div>
       </header>
+      {#if collab.offline}
+        <div class="collab-banner warn" role="status">Sem ligação ao anfitrião. O que escreveres fica aqui e volta a sincronizar quando a ligação voltar.</div>
+      {:else if collab.guest && !collab.canWrite}
+        <div class="collab-banner" role="status">Estás só a ver este projeto. Não podes editar.</div>
+      {/if}
       <div class="content">
         {#if nav.tab === 'script'}<ScriptView />
         {:else if nav.tab === 'board'}<BoardView />
@@ -128,6 +163,7 @@
   </div>
   <Search />
   {#if importer.open}<ImportDialog />{/if}
+  {#if host.sharePanel}<ShareDialog />{/if}
 {/if}
 <Tour />
 <Toast />

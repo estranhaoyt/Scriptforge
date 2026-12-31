@@ -133,6 +133,46 @@ impl Project {
         }
     }
 
+    /// Leva a entidade de `target.before` para `target.after` a partir do estado *atual*, que pode já ter mudado
+    /// por mão de outras pessoas. Se a entidade está exatamente como `target.before`, fica exatamente como
+    /// `target.after` (o undo de quem trabalha sozinho). Se é um guião que mudou, re-aplica-se só a
+    /// diferença, bloco a bloco. Nos outros casos há conflito e nada é alterado.
+    pub fn rebase(&mut self, target: &Change) -> Result<Option<Change>, DomainError> {
+        let id = target.id;
+        let current = self.entries.get(&id).cloned();
+        if current == target.before {
+            return Ok(self.set_entry(id, current, target.after.clone()));
+        }
+        if let (Some(cur), Some(b), Some(a)) = (&current, &target.before, &target.after) {
+            if let (Entity::Script(s0), Entity::Script(s1), Entity::Script(sc)) =
+                (&b.entity, &a.entity, &cur.entity)
+            {
+                if !cur.deleted && !b.deleted && !a.deleted {
+                    let mut next = cur.clone();
+                    next.entity = Entity::Script(crate::rebase::rebase_script(s0, s1, sc));
+                    next.rev = cur.rev + 1;
+                    if next.entity == cur.entity {
+                        return Ok(None);
+                    }
+                    return Ok(self.set_entry(id, current, Some(next)));
+                }
+            }
+        }
+        Err(DomainError::Conflict(id))
+    }
+
+    fn set_entry(&mut self, id: Id, before: Option<Entry>, after: Option<Entry>) -> Option<Change> {
+        match &after {
+            Some(e) => {
+                self.entries.insert(id, e.clone());
+            }
+            None => {
+                self.entries.remove(&id);
+            }
+        }
+        (before != after).then_some(Change { id, before, after })
+    }
+
     /// Aplica um comando de forma atómica: ou tudo, ou nada.
     pub fn apply(&mut self, cmd: &Command) -> Result<Vec<Change>, DomainError> {
         let mut ch = Vec::new();
@@ -227,6 +267,33 @@ impl Project {
     }
 
     /// Existe (viva ou no lixo). Referências a entidades no lixo continuam válidas: ficam "em falta".
+    fn script_kind(&self, id: Id) -> Result<ScriptKind, DomainError> {
+        match self.entries.get(&id).map(|e| &e.entity) {
+            Some(Entity::Script(s)) => Ok(s.kind),
+            Some(_) => Err(DomainError::WrongKind {
+                id,
+                expected: EntityKind::Script,
+            }),
+            None => Err(DomainError::NotFound(id)),
+        }
+    }
+
+    /// Tipo de bloco permitido, timecode válido e menções que existem.
+    fn check_block(&self, kind: ScriptKind, b: &Block) -> Result<(), DomainError> {
+        if !kind.profile().allows(&b.kind) {
+            return Err(DomainError::UnknownBlockKind(b.kind.clone()));
+        }
+        if let Some(tc) = &b.tc {
+            check_tc(tc)?;
+        }
+        for i in &b.content {
+            if let Inline::Ref { target } = i {
+                self.exists(*target)?;
+            }
+        }
+        Ok(())
+    }
+
     fn exists(&self, id: Id) -> Result<(), DomainError> {
         if self.entries.contains_key(&id) {
             Ok(())
@@ -626,6 +693,9 @@ impl Project {
                             if !block_ids.insert(b.id) {
                                 return Err(DomainError::Duplicate(b.id));
                             }
+                            if let Some(tc) = &b.tc {
+                                check_tc(tc)?;
+                            }
                         }
                     }
                     s.units = units.clone();
@@ -638,6 +708,128 @@ impl Project {
                 s.units.retain(|u| u.id != *unit);
                 if s.units.len() == before {
                     return Err(DomainError::UnitNotFound(*unit));
+                }
+                Ok(())
+            }),
+            Command::InsertUnit {
+                script,
+                unit,
+                after,
+            } => {
+                let kind = self.script_kind(*script)?;
+                for b in &unit.blocks {
+                    self.check_block(kind, b)?;
+                }
+                self.edit(*script, ch, |e| {
+                    let s = as_script(e, *script)?;
+                    if s.units.iter().any(|u| u.id == unit.id) {
+                        return Err(DomainError::Duplicate(unit.id));
+                    }
+                    let mut ids = all_block_ids(s);
+                    for b in &unit.blocks {
+                        if !ids.insert(b.id) {
+                            return Err(DomainError::Duplicate(b.id));
+                        }
+                    }
+                    let at = slot(&s.units, *after, |u| u.id);
+                    s.units.insert(at, unit.clone());
+                    Ok(())
+                })
+            }
+            Command::MoveUnit {
+                script,
+                unit,
+                after,
+            } => self.edit(*script, ch, |e| {
+                let s = as_script(e, *script)?;
+                let Some(from) = s.units.iter().position(|u| u.id == *unit) else {
+                    return Ok(());
+                };
+                let u = s.units.remove(from);
+                let at = if *after == Some(*unit) {
+                    from.min(s.units.len())
+                } else {
+                    slot(&s.units, *after, |x| x.id)
+                };
+                s.units.insert(at, u);
+                Ok(())
+            }),
+            Command::InsertBlock {
+                script,
+                unit,
+                block,
+                after,
+            } => {
+                let kind = self.script_kind(*script)?;
+                self.check_block(kind, block)?;
+                self.edit(*script, ch, |e| {
+                    let s = as_script(e, *script)?;
+                    if all_block_ids(s).contains(&block.id) {
+                        return Err(DomainError::Duplicate(block.id));
+                    }
+                    let u = s
+                        .units
+                        .iter_mut()
+                        .find(|u| u.id == *unit)
+                        .ok_or(DomainError::UnitNotFound(*unit))?;
+                    let at = slot(&u.blocks, *after, |b| b.id);
+                    u.blocks.insert(at, block.clone());
+                    Ok(())
+                })
+            }
+            Command::UpdateBlock {
+                script,
+                block,
+                kind,
+                content,
+                base,
+                tc,
+                ..
+            } => {
+                let sk = self.script_kind(*script)?;
+                if let Some(k) = kind {
+                    if !sk.profile().allows(k) {
+                        return Err(DomainError::UnknownBlockKind(k.clone()));
+                    }
+                }
+                if let Some(TcPatch::Set(t)) = tc {
+                    check_tc(t)?;
+                }
+                for i in content.iter().flatten() {
+                    if let Inline::Ref { target } = i {
+                        self.exists(*target)?;
+                    }
+                }
+                self.edit(*script, ch, |e| {
+                    let s = as_script(e, *script)?;
+                    // o bloco pode já ter mudado de cena ou desaparecido: procura-se pelo ID
+                    let Some((ui, bi)) = find_block(s, *block) else {
+                        return Ok(());
+                    };
+                    let b = &mut s.units[ui].blocks[bi];
+                    if let Some(k) = kind {
+                        b.kind = k.clone();
+                    }
+                    if let Some(new) = content {
+                        b.content = match base {
+                            Some(base) if normalize(&b.content) != normalize(base) => {
+                                merge3(base, &b.content, new)
+                            }
+                            _ => normalize(new),
+                        };
+                    }
+                    match tc {
+                        Some(TcPatch::Clear) => b.tc = None,
+                        Some(TcPatch::Set(t)) => b.tc = Some(*t),
+                        None => {}
+                    }
+                    Ok(())
+                })
+            }
+            Command::RemoveBlock { script, block, .. } => self.edit(*script, ch, |e| {
+                let s = as_script(e, *script)?;
+                if let Some((ui, bi)) = find_block(s, *block) {
+                    s.units[ui].blocks.remove(bi);
                 }
                 Ok(())
             }),
@@ -684,6 +876,7 @@ impl Project {
                         id: *block,
                         kind: kind.clone(),
                         content: content.clone(),
+                        tc: None,
                     });
                     Ok(())
                 })
@@ -987,6 +1180,42 @@ fn as_character(e: &mut Entity, id: Id) -> Result<&mut Character, DomainError> {
         }),
     }
 }
+fn check_tc(tc: &crate::model::Timecode) -> Result<(), DomainError> {
+    let end_ok = tc.end_ms.is_none_or(|e| e >= tc.start_ms);
+    let max = crate::model::MAX_TIMECODE_MS;
+    if !end_ok || tc.start_ms > max || tc.end_ms.is_some_and(|e| e > max) {
+        return Err(DomainError::InvalidTimecode);
+    }
+    Ok(())
+}
+
+/// Onde inserir: depois de `after`; sem âncora no início; âncora que desapareceu, no fim.
+fn slot<T>(items: &[T], after: Option<Id>, id_of: impl Fn(&T) -> Id) -> usize {
+    match after {
+        None => 0,
+        Some(a) => items
+            .iter()
+            .position(|x| id_of(x) == a)
+            .map_or(items.len(), |i| i + 1),
+    }
+}
+
+fn all_block_ids(s: &Script) -> std::collections::BTreeSet<Id> {
+    s.units
+        .iter()
+        .flat_map(|u| u.blocks.iter().map(|b| b.id))
+        .collect()
+}
+
+fn find_block(s: &mut Script, block: Id) -> Option<(usize, usize)> {
+    s.units.iter().enumerate().find_map(|(ui, u)| {
+        u.blocks
+            .iter()
+            .position(|b| b.id == block)
+            .map(|bi| (ui, bi))
+    })
+}
+
 fn as_script(e: &mut Entity, id: Id) -> Result<&mut Script, DomainError> {
     match e {
         Entity::Script(s) => Ok(s),
@@ -1285,11 +1514,13 @@ mod tests {
                 id: id(30),
                 kind: "character".into(),
                 content: vec![Inline::Ref { target: id(1) }],
+                tc: None,
             },
             Block {
                 id: id(31),
                 kind: "dialogue".into(),
                 content: vec![text("Olá")],
+                tc: None,
             },
         ];
         let ch = p
@@ -1308,6 +1539,7 @@ mod tests {
             id: id(32),
             kind: "panel".into(),
             content: vec![],
+            tc: None,
         }];
         assert!(p
             .apply(&Command::SetBlocks {
@@ -1330,6 +1562,7 @@ mod tests {
             id: id(33),
             kind: "character".into(),
             content: vec![Inline::Ref { target: id(77) }],
+            tc: None,
         }];
         assert_eq!(
             p.apply(&Command::SetBlocks {
@@ -1353,6 +1586,7 @@ mod tests {
                     id: id(41),
                     kind: "action".into(),
                     content: vec![text("x")],
+                    tc: None,
                 }],
             },
             Unit {
@@ -1410,6 +1644,7 @@ mod tests {
                 id: id(4),
                 kind: "character".into(),
                 content: vec![Inline::Ref { target: id(1) }, text(" ")],
+                tc: None,
             }],
         }];
         p.apply(&Command::SetUnits {
@@ -1425,6 +1660,7 @@ mod tests {
                 id: id(4),
                 kind: "character".into(),
                 content: vec![Inline::Ref { target: id(999) }],
+                tc: None,
             }],
         }];
         assert_eq!(
@@ -1788,6 +2024,481 @@ mod tests {
         assert!(matches!(
             p.resolve(id(3)),
             Resolved::Live(Entity::Presentation(_))
+        ));
+    }
+
+    #[test]
+    fn timecode_validated_and_round_trips() {
+        use crate::model::{Timecode, MAX_TIMECODE_MS};
+        let mut p = Project::new("t");
+        let sid = id(2);
+        p.apply(&Command::CreateScript {
+            id: sid,
+            name: "D".into(),
+            kind: ScriptKind::Dubbing,
+        })
+        .unwrap();
+        let mk = |tc: Option<Timecode>| {
+            vec![Unit {
+                id: id(30),
+                title: "Take 1".into(),
+                blocks: vec![Block {
+                    id: id(31),
+                    kind: "line".into(),
+                    content: vec![],
+                    tc,
+                }],
+            }]
+        };
+        let ok = Some(Timecode {
+            start_ms: 1000,
+            end_ms: Some(3500),
+        });
+        p.apply(&Command::SetUnits {
+            script: sid,
+            units: mk(ok),
+        })
+        .unwrap();
+        let e = p.get(sid).unwrap().entity.clone();
+        let json = serde_json::to_string(&e).unwrap();
+        let back: Entity = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, e);
+        assert!(json.contains("\"start_ms\":1000"));
+        for bad in [
+            Timecode {
+                start_ms: 5000,
+                end_ms: Some(1000),
+            },
+            Timecode {
+                start_ms: MAX_TIMECODE_MS + 1,
+                end_ms: None,
+            },
+            Timecode {
+                start_ms: 0,
+                end_ms: Some(MAX_TIMECODE_MS + 1),
+            },
+        ] {
+            let snap = p.clone();
+            assert_eq!(
+                p.apply(&Command::SetUnits {
+                    script: sid,
+                    units: mk(Some(bad))
+                })
+                .unwrap_err(),
+                DomainError::InvalidTimecode
+            );
+            assert_eq!(p, snap);
+        }
+        // sem tc continua válido (compatibilidade com projetos antigos)
+        p.apply(&Command::SetUnits {
+            script: sid,
+            units: mk(None),
+        })
+        .unwrap();
+    }
+
+    // ---- comandos de bloco (colaboração) ----
+
+    fn film_with_scenes() -> (Project, Id, Vec<Id>) {
+        let mut p = Project::new("t");
+        let sc = Id::new();
+        p.apply(&Command::CreateScript {
+            id: sc,
+            name: "F".into(),
+            kind: ScriptKind::Film,
+        })
+        .unwrap();
+        let units: Vec<Id> = (0..3).map(|_| Id::new()).collect();
+        for (n, u) in units.iter().enumerate() {
+            p.apply(&Command::InsertUnit {
+                script: sc,
+                unit: Unit {
+                    id: *u,
+                    title: format!("Cena {n}"),
+                    blocks: vec![],
+                },
+                after: units.get(n.wrapping_sub(1)).copied().filter(|_| n > 0),
+            })
+            .unwrap();
+        }
+        (p, sc, units)
+    }
+
+    fn blk(kind: &str, text: &str) -> Block {
+        Block {
+            id: Id::new(),
+            kind: kind.into(),
+            content: vec![Inline::Text { text: text.into() }],
+            tc: None,
+        }
+    }
+
+    fn script_of(p: &Project, sc: Id) -> Script {
+        match p.get(sc).unwrap().entity.clone() {
+            Entity::Script(s) => s,
+            _ => unreachable!(),
+        }
+    }
+
+    fn texts(p: &Project, sc: Id, unit: Id) -> Vec<String> {
+        script_of(p, sc)
+            .units
+            .iter()
+            .find(|u| u.id == unit)
+            .unwrap()
+            .blocks
+            .iter()
+            .map(|b| match &b.content[..] {
+                [Inline::Text { text }] => text.clone(),
+                [] => String::new(),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn insert_unit_and_move_unit_positions() {
+        let (mut p, sc, u) = film_with_scenes();
+        let order = |p: &Project| {
+            script_of(p, sc)
+                .units
+                .iter()
+                .map(|x| x.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(order(&p), u);
+        // no início
+        let first = Id::new();
+        p.apply(&Command::InsertUnit {
+            script: sc,
+            unit: Unit {
+                id: first,
+                title: "0".into(),
+                blocks: vec![],
+            },
+            after: None,
+        })
+        .unwrap();
+        assert_eq!(order(&p)[0], first);
+        // âncora que desapareceu: vai para o fim
+        let last = Id::new();
+        p.apply(&Command::InsertUnit {
+            script: sc,
+            unit: Unit {
+                id: last,
+                title: "fim".into(),
+                blocks: vec![],
+            },
+            after: Some(Id::new()),
+        })
+        .unwrap();
+        assert_eq!(*order(&p).last().unwrap(), last);
+        // mover a primeira para depois da segunda original
+        p.apply(&Command::MoveUnit {
+            script: sc,
+            unit: first,
+            after: Some(u[1]),
+        })
+        .unwrap();
+        let o = order(&p);
+        assert_eq!(&o[..3], &[u[0], u[1], first]);
+        // mover uma cena que já não existe não faz nada
+        let before = p.get(sc).unwrap().rev;
+        p.apply(&Command::MoveUnit {
+            script: sc,
+            unit: Id::new(),
+            after: None,
+        })
+        .unwrap();
+        assert_eq!(p.get(sc).unwrap().rev, before);
+        // ids duplicados
+        let dup = p.apply(&Command::InsertUnit {
+            script: sc,
+            unit: Unit {
+                id: u[0],
+                title: "x".into(),
+                blocks: vec![],
+            },
+            after: None,
+        });
+        assert_eq!(dup.unwrap_err(), DomainError::Duplicate(u[0]));
+    }
+
+    #[test]
+    fn insert_update_remove_block() {
+        let (mut p, sc, u) = film_with_scenes();
+        let a = blk("action", "A");
+        let b = blk("action", "B");
+        let c = blk("action", "C");
+        for (blk, after) in [(&a, None), (&c, Some(a.id)), (&b, Some(a.id))] {
+            p.apply(&Command::InsertBlock {
+                script: sc,
+                unit: u[0],
+                block: blk.clone(),
+                after,
+            })
+            .unwrap();
+        }
+        assert_eq!(texts(&p, sc, u[0]), ["A", "B", "C"]);
+        // mesmo id noutra cena: recusado
+        assert!(matches!(
+            p.apply(&Command::InsertBlock {
+                script: sc,
+                unit: u[1],
+                block: a.clone(),
+                after: None
+            }),
+            Err(DomainError::Duplicate(_))
+        ));
+        // tipo que o perfil não permite
+        assert!(matches!(
+            p.apply(&Command::InsertBlock {
+                script: sc,
+                unit: u[0],
+                block: blk_kind("vinheta"),
+                after: None
+            }),
+            Err(DomainError::UnknownBlockKind(_))
+        ));
+        // cena que não existe
+        assert!(matches!(
+            p.apply(&Command::InsertBlock {
+                script: sc,
+                unit: Id::new(),
+                block: blk("action", "x"),
+                after: None
+            }),
+            Err(DomainError::UnitNotFound(_))
+        ));
+        // atualizar texto e tipo
+        p.apply(&Command::UpdateBlock {
+            script: sc,
+            unit: u[0],
+            block: b.id,
+            kind: Some("dialogue".into()),
+            content: Some(vec![Inline::Text { text: "B2".into() }]),
+            base: None,
+            tc: None,
+        })
+        .unwrap();
+        assert_eq!(texts(&p, sc, u[0]), ["A", "B2", "C"]);
+        assert_eq!(script_of(&p, sc).units[0].blocks[1].kind, "dialogue");
+        // remover; remover outra vez é um no-op que não cria versão
+        p.apply(&Command::RemoveBlock {
+            script: sc,
+            unit: u[0],
+            block: b.id,
+        })
+        .unwrap();
+        let rev = p.get(sc).unwrap().rev;
+        let ch = p
+            .apply(&Command::RemoveBlock {
+                script: sc,
+                unit: u[0],
+                block: b.id,
+            })
+            .unwrap();
+        assert!(ch.is_empty());
+        assert_eq!(p.get(sc).unwrap().rev, rev);
+        assert_eq!(texts(&p, sc, u[0]), ["A", "C"]);
+    }
+
+    fn blk_kind(kind: &str) -> Block {
+        blk(kind, "x")
+    }
+
+    #[test]
+    fn update_of_a_removed_block_is_dropped_and_block_is_found_in_its_new_scene() {
+        let (mut p, sc, u) = film_with_scenes();
+        let a = blk("action", "A");
+        p.apply(&Command::InsertBlock {
+            script: sc,
+            unit: u[0],
+            block: a.clone(),
+            after: None,
+        })
+        .unwrap();
+        // a outra pessoa moveu o bloco para a cena 2 (remove + insere com o mesmo id)
+        p.apply(&Command::RemoveBlock {
+            script: sc,
+            unit: u[0],
+            block: a.id,
+        })
+        .unwrap();
+        p.apply(&Command::InsertBlock {
+            script: sc,
+            unit: u[1],
+            block: a.clone(),
+            after: None,
+        })
+        .unwrap();
+        // a minha edição ainda aponta para a cena 1, mas o bloco encontra-se pelo ID
+        p.apply(&Command::UpdateBlock {
+            script: sc,
+            unit: u[0],
+            block: a.id,
+            kind: None,
+            content: Some(vec![Inline::Text { text: "A!".into() }]),
+            base: None,
+            tc: None,
+        })
+        .unwrap();
+        assert_eq!(texts(&p, sc, u[1]), ["A!"]);
+        // bloco apagado: a edição desaparece sem erro
+        p.apply(&Command::RemoveBlock {
+            script: sc,
+            unit: u[1],
+            block: a.id,
+        })
+        .unwrap();
+        let ch = p
+            .apply(&Command::UpdateBlock {
+                script: sc,
+                unit: u[1],
+                block: a.id,
+                kind: None,
+                content: Some(vec![Inline::Text {
+                    text: "fantasma".into(),
+                }]),
+                base: None,
+                tc: None,
+            })
+            .unwrap();
+        assert!(ch.is_empty());
+    }
+
+    #[test]
+    fn concurrent_edits_to_the_same_block_are_merged() {
+        let (mut p, sc, u) = film_with_scenes();
+        let a = blk("action", "O cais ao amanhecer");
+        p.apply(&Command::InsertBlock {
+            script: sc,
+            unit: u[0],
+            block: a.clone(),
+            after: None,
+        })
+        .unwrap();
+        let base = a.content.clone();
+        let edit = |text: &str| Command::UpdateBlock {
+            script: sc,
+            unit: u[0],
+            block: a.id,
+            kind: None,
+            content: Some(vec![Inline::Text { text: text.into() }]),
+            base: Some(base.clone()),
+            tc: None,
+        };
+        // a Ana escreve no início, o Rui no fim, os dois a partir da mesma base
+        p.apply(&edit("Ext. O cais ao amanhecer")).unwrap();
+        p.apply(&edit("O cais ao amanhecer, vazio")).unwrap();
+        assert_eq!(texts(&p, sc, u[0]), ["Ext. O cais ao amanhecer, vazio"]);
+        // sem base: a última escrita ganha (comportamento antigo)
+        p.apply(&Command::UpdateBlock {
+            script: sc,
+            unit: u[0],
+            block: a.id,
+            kind: None,
+            content: Some(vec![Inline::Text {
+                text: "limpo".into(),
+            }]),
+            base: None,
+            tc: None,
+        })
+        .unwrap();
+        assert_eq!(texts(&p, sc, u[0]), ["limpo"]);
+    }
+
+    #[test]
+    fn block_commands_validate_refs_and_timecodes_atomically() {
+        let (mut p, sc, u) = film_with_scenes();
+        let a = blk("action", "A");
+        p.apply(&Command::InsertBlock {
+            script: sc,
+            unit: u[0],
+            block: a.clone(),
+            after: None,
+        })
+        .unwrap();
+        // menção a uma entidade que não existe
+        let ghost = Id::new();
+        let bad = p.apply(&Command::UpdateBlock {
+            script: sc,
+            unit: u[0],
+            block: a.id,
+            kind: None,
+            content: Some(vec![Inline::Ref { target: ghost }]),
+            base: None,
+            tc: None,
+        });
+        assert_eq!(bad.unwrap_err(), DomainError::NotFound(ghost));
+        // timecode inválido
+        let bad_tc = p.apply(&Command::UpdateBlock {
+            script: sc,
+            unit: u[0],
+            block: a.id,
+            kind: None,
+            content: None,
+            base: None,
+            tc: Some(TcPatch::Set(Timecode {
+                start_ms: 5000,
+                end_ms: Some(1000),
+            })),
+        });
+        assert_eq!(bad_tc.unwrap_err(), DomainError::InvalidTimecode);
+        assert_eq!(texts(&p, sc, u[0]), ["A"]);
+        // timecode válido e limpar
+        let set = Command::UpdateBlock {
+            script: sc,
+            unit: u[0],
+            block: a.id,
+            kind: None,
+            content: None,
+            base: None,
+            tc: Some(TcPatch::Set(Timecode {
+                start_ms: 1000,
+                end_ms: Some(2500),
+            })),
+        };
+        p.apply(&set).unwrap();
+        assert_eq!(
+            script_of(&p, sc).units[0].blocks[0].tc,
+            Some(Timecode {
+                start_ms: 1000,
+                end_ms: Some(2500)
+            })
+        );
+        p.apply(&Command::UpdateBlock {
+            script: sc,
+            unit: u[0],
+            block: a.id,
+            kind: None,
+            content: None,
+            base: None,
+            tc: Some(TcPatch::Clear),
+        })
+        .unwrap();
+        assert_eq!(script_of(&p, sc).units[0].blocks[0].tc, None);
+        // JSON dos comandos (o que a interface envia)
+        let json = serde_json::to_string(&set).unwrap();
+        assert!(
+            json.contains("\"cmd\":\"update_block\"") && json.contains("\"op\":\"set\""),
+            "{json}"
+        );
+        let back: Command = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, set);
+        let minimal: Command = serde_json::from_str(&format!(
+            r#"{{"cmd":"update_block","script":"{sc}","unit":"{}","block":"{}","content":[]}}"#,
+            u[0], a.id
+        ))
+        .unwrap();
+        assert!(matches!(
+            minimal,
+            Command::UpdateBlock {
+                kind: None,
+                base: None,
+                tc: None,
+                ..
+            }
         ));
     }
 }

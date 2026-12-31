@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import type { Editor } from '@tiptap/core';
   import {
     captureSelection,
@@ -8,11 +8,15 @@
     docToUnits,
     findScene,
     insertScene,
+    patchDoc,
+    refreshPresence,
     restoreSelection,
     unitsToDoc,
     type EditorHost,
   } from '../lib/editor';
   import { project, newId } from '../lib/project.svelte';
+  import { collab } from '../lib/collab.svelte';
+  import { diffUnits, reconcile } from '../lib/unitsync';
   import { nav } from '../lib/nav.svelte';
   import { blockLabelFor } from '../lib/labels';
   import type { Id, Unit } from '../lib/types';
@@ -24,6 +28,7 @@
     unitLabel,
     scriptKind,
     oncurrent,
+    readonly = false,
   }: {
     scriptId: Id;
     units: Unit[];
@@ -31,10 +36,15 @@
     unitLabel: string;
     scriptKind: string;
     oncurrent?: (uid: Id | null) => void;
+    /** Só leitura (função de leitor numa partilha). */
+    readonly?: boolean;
   } = $props();
 
-  const SAVE_AFTER = 600; // ms de pausa
-  const SAVE_MAX = 1500; // ms no máximo sem gravar enquanto se escreve (cada gravação é um passo de undo)
+  // Gravar mais depressa quando há mais pessoas no projeto: os outros veem o que escreves em menos de meio segundo.
+  // (Cada gravação é um passo de undo, por isso a pausa só encurta quando há partilha.)
+  const shared = () => collab.sharing || collab.guest;
+  const SAVE_AFTER = () => (shared() ? 300 : 600); // ms de pausa
+  const SAVE_MAX = () => (shared() ? 1000 : 1500); // ms no máximo sem gravar enquanto se escreve
 
   let el: HTMLDivElement;
   let page: HTMLDivElement;
@@ -45,8 +55,14 @@
   let empty = $state(true);
   /** Há texto escrito aqui que ainda não foi gravado no projeto. Só então se grava. */
   let dirty = false;
-  /** O que o projeto já tem deste guião (assinatura), para não gravar o mesmo duas vezes. */
-  let saved = '';
+  /**
+   * O estado do guião com que o editor está sincronizado (o último que o projeto confirmou). As minhas
+   * gravações são a diferença entre isto e o que está no editor; o que vem de outras pessoas funde-se por cima.
+   */
+  let base: Unit[] = [];
+  let baseSig = '';
+  /** Gravações em curso ou em fila. Enquanto houver, não se aplica o que vem de fora (a resposta da gravação trata disso). */
+  let pending = 0;
   /** Gravações em fila: nunca se cruzam, por isso a ordem dos passos de histórico é a da escrita. */
   let chain: Promise<void> = Promise.resolve();
   let flushSoon = false;
@@ -67,6 +83,11 @@
     },
     nameOf: project.nameOf,
     isMissing: project.isMissing,
+    peerBlocks: () => {
+      const m = new Map<Id, { name: string; color: string }[]>();
+      for (const [bid, who] of collab.peersAtBlock) m.set(bid, who.map((p) => ({ name: p.name, color: p.color })));
+      return m;
+    },
     subscribe: (fn) => project.subscribe(fn),
     openMention: (id) => (nav.peekId = id),
     kindOf: project.kindOf,
@@ -83,11 +104,12 @@
     },
     newId,
     onChange: () => {
+      if (readonly) return;
       dirty = true;
       refreshState();
       clearTimeout(timer);
-      timer = setTimeout(flush, flushSoon ? 0 : SAVE_AFTER);
-      maxTimer ??= setTimeout(flush, SAVE_MAX);
+      timer = setTimeout(flush, flushSoon ? 0 : SAVE_AFTER());
+      maxTimer ??= setTimeout(flush, SAVE_MAX());
     },
   };
 
@@ -96,7 +118,9 @@
     const sel = editor.state.selection.$from;
     kindNow = sel.parent.type.name === 'scriptBlock' ? sel.parent.attrs.kind : '';
     empty = editor.state.doc.childCount <= 2 && editor.state.doc.textContent.length === 0;
-    oncurrent?.(currentSceneUid(editor));
+    const uid = currentSceneUid(editor);
+    oncurrent?.(uid);
+    collab.setPresence({ script: scriptId, unit: uid, block: editor.isFocused && sel.parent.type.name === 'scriptBlock' ? (sel.parent.attrs.bid ?? null) : null });
   }
 
   function current(): Unit[] {
@@ -104,13 +128,50 @@
   }
 
   function save(units: Unit[]) {
+    pending++;
     chain = chain.then(async () => {
-      const key = sig(units);
-      if (key === saved) return;
-      saved = key;
-      await project.dispatch({ cmd: 'set_units', script: scriptId, units });
+      try {
+        // Nunca enviar nada se não posso escrever, nem um documento com ids por preencher (editor ainda a arrancar).
+        if (readonly || !units.every((u) => u.id && u.blocks.every((b) => b.id))) return;
+        const cmds = diffUnits(scriptId, base, units);
+        if (!cmds.length) return;
+        const r = await project.transaction(cmds);
+        if (!r.ok) {
+          dirty = true; // fica por gravar: tenta-se de novo na próxima escrita
+          return;
+        }
+        // O servidor já tem o que enviei (e talvez o que outras pessoas escreveram entretanto).
+        applyTheirs(units);
+      } finally {
+        pending--;
+      }
     });
     return chain;
+  }
+
+  /**
+   * Junta o que está no projeto (`theirs`) ao que está no editor. `from` é o ponto comum: o que acabei de
+   * enviar, ou o último estado sincronizado. O que escrevi mantém-se; o que os outros escreveram entra.
+   */
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  function applyTheirs(from: Unit[]) {
+    const theirs = project.script(scriptId)?.script.units;
+    if (!editor || !theirs) return;
+    if (editor.view.composing) {
+      // a meio de uma composição (acentos, IME): não mexer no texto agora
+      clearTimeout(retry);
+      retry = setTimeout(() => applyTheirs(from), 200);
+      return;
+    }
+    const mine = current();
+    // Editor ainda em branco (nunca escrevi nada): não há nada meu para proteger.
+    const blank = !dirty && pending <= 1 && base.length === 0 && mine.length === 1 && !mine[0].title && !mine[0].blocks.length;
+    const merged = blank ? theirs : reconcile(from, mine, theirs);
+    if (sig(merged) !== sig(mine)) patchDoc(editor, merged, newId);
+    base = theirs;
+    baseSig = sig(theirs);
+    dirty = sig(current()) !== baseSig;
+    refreshState();
   }
 
   function flush(): Promise<void> {
@@ -129,7 +190,8 @@
     const memo = editor.isFocused || editor.state.selection.from > 1 ? captureSelection(editor) : null;
     const top = page?.scrollTop ?? 0;
     editor.commands.setContent(unitsToDoc(units, newId) as never, false);
-    saved = sig(units);
+    base = units;
+    baseSig = sig(units);
     dirty = false;
     if (memo) restoreSelection(editor, memo);
     if (page) page.scrollTop = top;
@@ -180,25 +242,43 @@
 
   onMount(() => {
     editor = createEditor(el, host);
+    editor.setEditable(!readonly, false); // `false`: mudar o modo não é uma edição do utilizador
+    // a presença só conta quando o cursor está mesmo no editor
+    editor.on('focus', () => refreshState());
+    editor.on('blur', () => refreshState());
     editor.on('selectionUpdate', refreshState);
     editor.on('focus', refreshState);
     load();
     project.flushers.add(flush);
   });
 
-  // O editor só recarrega quando o histórico (undo/redo) muda o conteúdo por fora, ou quando ainda está
-  // vazio e o projeto acabou de criar a primeira cena. Em qualquer outro caso, quem manda é o que se escreve.
+  // O editor só recarrega por inteiro quando o histórico (undo/redo) muda o conteúdo por fora. Tudo o que vem de
+  // outras pessoas funde-se por cima do que está escrito, sem tirar o cursor do sítio.
   let epoch = project.epoch;
   $effect(() => {
     const e = project.epoch;
-    const incoming = sig(units);
-    if (!editor) return;
-    if (e !== epoch) {
-      epoch = e;
-      load();
-    } else if (editor.state.doc.textContent.length === 0 && editor.state.doc.childCount <= 2 && incoming !== saved && !dirty) {
-      load();
-    }
+    const incoming = units;
+    untrack(() => {
+      if (!editor) return;
+      if (e !== epoch) {
+        epoch = e;
+        load();
+        return;
+      }
+      if (pending > 0) return; // a resposta da gravação em curso trata disto
+      if (sig(incoming) === baseSig) return;
+      applyTheirs(base);
+    });
+  });
+
+  $effect(() => {
+    editor?.setEditable(!readonly, false);
+  });
+
+  // redesenha as marcas das outras pessoas quando elas se mexem
+  $effect(() => {
+    void collab.peersAtBlock;
+    untrack(() => editor && refreshPresence(editor));
   });
 
   onDestroy(() => {

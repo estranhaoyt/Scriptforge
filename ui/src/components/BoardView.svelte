@@ -3,7 +3,10 @@
   import { nav } from '../lib/nav.svelte';
   import { assetUrl } from '../lib/backend';
   import { sceneInfo } from '../lib/scenes';
-  import { unitLabelPlural } from '../lib/labels';
+  import { ScriptDuration } from '../lib/duration.svelte';
+  import { estimateUnitSeconds, fmtDuration } from '../lib/duration';
+  import { settings } from '../lib/settings.svelte';
+  import { unitLabelPlural, countUnits, countWords } from '../lib/labels';
   import type { Character, Id, Location, Unit } from '../lib/types';
 
   /** Quadro de cenas: o mesmo guião visto como cartões ou linha do tempo, com reordenação e destaque por personagem/local. */
@@ -12,6 +15,10 @@
   const unitLabel = $derived(sc ? (project.profileOf(sc.script.kind)?.unit_label ?? 'Cena') : 'Cena');
   const infos = $derived((sc?.script.units ?? []).map((u) => sceneInfo(u, project.nameOf)));
   const maxWords = $derived(Math.max(1, ...infos.map((i) => i.words)));
+  const dur = new ScriptDuration(() => sc);
+  const ks = $derived(sc ? settings.forKind(sc.script.kind) : null);
+  const unitSecs = (u: Unit) =>
+    sc && ks ? estimateUnitSeconds(u, sc.script.kind, project.nameOf, { lang: settings.langFor(sc.script.kind), wpm: ks.reading_wpm }) : 0;
   const totalWords = $derived(infos.reduce((n, i) => n + i.words, 0));
 
   let mode = $state<'cards' | 'timeline'>('cards');
@@ -75,7 +82,7 @@
 <section class="board">
   <header class="board-bar">
     {#if sc}
-      <select aria-label="Guião" value={sc.id} onchange={(e) => (nav.scriptId = e.currentTarget.value)}>
+      <select class="pick-script" aria-label="Guião" value={sc.id} onchange={(e) => (nav.scriptId = e.currentTarget.value)}>
         {#each scripts as s (s.id)}<option value={s.id}>{(s.entity as { name: string }).name}</option>{/each}
       </select>
       <div class="seg" role="group" aria-label="Vista">
@@ -90,7 +97,7 @@
         </select>
       </label>
       <span class="spacer"></span>
-      <span class="muted">{infos.length} {unitLabelPlural(unitLabel).toLowerCase()} · {totalWords} palavras</span>
+      <span class="muted">{countUnits(infos.length, unitLabel)} · {countWords(totalWords)}{#if dur.value && dur.value.seconds > 0} · ≈ {fmtDuration(dur.value.seconds)}{/if}</span>
       <button class="btn primary" onclick={addScene}>+ {unitLabel}</button>
     {/if}
   </header>
@@ -135,7 +142,7 @@
               {/each}
               {#if it.refs.length > 7}<span class="more">+{it.refs.length - 7}</span>{/if}
             </span>
-            <span class="muted words">{it.words} palavras</span>
+            <span class="muted words">{countWords(it.words)}{#if unitSecs(it.unit) > 0} · ≈ {fmtDuration(unitSecs(it.unit))}{/if}</span>
           </footer>
         </div>
       {:else}
@@ -152,7 +159,7 @@
           class:lit={lit(it.refs)}
           class:dim={dim(it.refs)}
           style={`flex: ${Math.max(it.words, maxWords * 0.12)} 1 0`}
-          title={`${it.unit.title} · ${it.words} palavras`}
+          title={`${it.unit.title} · ${countWords(it.words)}`}
           onclick={() => open(it.unit)}
         >
           <span class="num">{n + 1}</span>

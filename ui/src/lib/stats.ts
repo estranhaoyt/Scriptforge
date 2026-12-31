@@ -13,8 +13,6 @@ export interface ScriptStats {
   words: number;
   spokenWords: number;
   panels: number;
-  /** Minutos estimados (só para formatos em que isso faz sentido). */
-  minutes: number | null;
   speakers: Speaker[];
   /** Cenas em que cada local é mencionado. */
   places: { id: Id; scenes: number }[];
@@ -23,9 +21,6 @@ export interface ScriptStats {
 }
 
 const SPEECH_KINDS = new Set(['dialogue', 'line', 'thought']);
-
-/** Palavras por minuto, por tipo de guião: valores de referência da indústria, só para dar uma ordem de grandeza. */
-const WORDS_PER_MINUTE: Record<string, number> = { film: 180, series: 180, stage: 130, radio: 150, video: 150, dubbing: 150 };
 
 /**
  * Calcula as estatísticas de um guião a partir do estado. Quem fala é a menção do último bloco "character"
@@ -71,14 +66,12 @@ export function scriptStats(script: Script, nameOf: (id: Id) => string | null, i
     sizes.push({ title: u.title || 'Sem título', words: sceneWords });
   }
 
-  const wpm = WORDS_PER_MINUTE[script.kind];
   const sorted = [...sizes].sort((a, b) => b.words - a.words);
   return {
     scenes: script.units.length,
     words,
     spokenWords: spoken,
     panels,
-    minutes: wpm && words ? Math.max(1, Math.round(words / wpm)) : null,
     speakers: [...speakers.values()].sort((a, b) => b.words - a.words),
     places: [...places.entries()].map(([id, scenes]) => ({ id, scenes })).sort((a, b) => b.scenes - a.scenes),
     longest: sorted[0] ?? null,

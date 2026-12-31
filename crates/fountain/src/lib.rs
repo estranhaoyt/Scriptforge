@@ -105,6 +105,7 @@ mod tests {
             id: id(n),
             kind: kind.into(),
             content,
+            tc: None,
         }
     }
 

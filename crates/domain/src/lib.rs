@@ -4,13 +4,16 @@
 mod command;
 mod error;
 mod id;
+mod merge;
 mod model;
 mod profile;
 mod project;
+mod rebase;
 
-pub use command::{Command, PromoteTo};
+pub use command::{Command, PromoteTo, TcPatch};
 pub use error::DomainError;
 pub use id::Id;
+pub use merge::{merge3, normalize};
 pub use model::*;
 pub use profile::{Profile, ScriptKind};
 pub use project::{Backlink, Change, Entry, Place, Project, Resolved};

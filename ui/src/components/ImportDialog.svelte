@@ -1,6 +1,6 @@
 <script lang="ts">
   import { importer } from '../lib/importer.svelte';
-  import { scriptKindLabel } from '../lib/labels';
+  import { scriptKindLabel, plural } from '../lib/labels';
   import type { ScriptKind } from '../lib/types';
 
   const formatLabel = { starc: 'Projeto Starc', fountain: 'Fountain', text: 'Texto simples' } as const;
@@ -17,7 +17,6 @@
   function key(e: KeyboardEvent) {
     if (e.key === 'Escape') importer.close();
   }
-  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 </script>
 
 <svelte:window onkeydown={key} />
@@ -81,7 +80,7 @@
           {#if p.locations}<li><label><input type="checkbox" bind:checked={importer.locations} /> {plural(p.locations, 'local', 'locais')}</label></li>{/if}
           {#if p.notes}<li><label><input type="checkbox" bind:checked={importer.notes} /> {plural(p.notes, 'nota', 'notas')}</label></li>{/if}
         </ul>
-        {#if p.images}<p class="muted">{plural(p.images, 'imagem', 'imagens')} vão para as galerias das fichas.</p>{/if}
+        {#if p.images}<p class="muted">{p.images === 1 ? '1 imagem vai' : `${p.images} imagens vão`} para as galerias das fichas.</p>{/if}
       {/if}
       <p class="muted import-hint">Os nomes nos diálogos e nos cabeçalhos de cena ligam-se às fichas: se já existir uma «Maria», é reutilizada.</p>
       {#each p.warnings as w}<p class="import-warn">{w}</p>{/each}

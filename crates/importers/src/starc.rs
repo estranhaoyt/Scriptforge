@@ -157,7 +157,7 @@ fn read(conn: &Connection) -> Result<ImportPlan, ImportError> {
     sk.sort();
     for (what, n) in sk {
         plan.warnings.push(format!(
-            "{n} {what} do Starc não foram importados (ainda não são suportados)."
+            "Não importado do Starc (ainda sem suporte): {what} ({n})."
         ));
     }
     if plan.scripts.is_empty()

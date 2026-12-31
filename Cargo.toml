@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/domain", "crates/store", "crates/persist-fs", "crates/fountain", "crates/importers", "crates/pdf-export", "crates/app-core", "crates/dev-server"]
+members = ["crates/domain", "crates/store", "crates/persist-fs", "crates/fountain", "crates/importers", "crates/pdf-export", "crates/app-core", "crates/collab-server", "crates/dev-server"]
 
 exclude = ["src-tauri"]
 
@@ -12,7 +12,7 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-uuid = { version = "1", features = ["v7", "serde"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
 thiserror = "2"
 sha2 = "0.10"
 tempfile = "3"

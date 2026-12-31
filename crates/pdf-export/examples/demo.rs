@@ -31,6 +31,7 @@ fn main() {
         id: Id::new(),
         kind: k.into(),
         content: c,
+        tc: None,
     };
     let unit = |title: &str, blocks| Unit {
         id: Id::new(),

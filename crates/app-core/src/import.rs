@@ -361,6 +361,7 @@ impl Builder<'_> {
             id: Id::new(),
             kind: b.kind.clone(),
             content,
+            tc: None,
         })
     }
 }
@@ -907,6 +908,18 @@ mod tests {
         assert!(bytes.starts_with(b"%PDF-1.4"));
         let bad = s.handle(Request::ExportPdf { script: Id::new() });
         assert_eq!(bad["ok"], false);
+        // contagem de páginas pela API: coincide com as páginas de texto do PDF
+        let pdf = String::from_utf8_lossy(&bytes).into_owned();
+        let pages = s.handle(Request::PageCount { script });
+        assert_eq!(pages["ok"], true, "{pages}");
+        assert_eq!(
+            pages["data"]["pages"].as_u64().unwrap() as usize + 1,
+            pdf.matches("/Type /Page ").count()
+        );
+        assert_eq!(
+            s.handle(Request::PageCount { script: Id::new() })["ok"],
+            false
+        );
     }
 
     #[test]

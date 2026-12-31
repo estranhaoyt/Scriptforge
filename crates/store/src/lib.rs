@@ -7,4 +7,4 @@ mod store;
 
 pub use mem::MemRepo;
 pub use port::{ProjectRepository, RepoError};
-pub use store::{Event, Origin, Store, StoreError};
+pub use store::{Author, Event, Origin, Store, StoreError, LOCAL};

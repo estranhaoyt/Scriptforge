@@ -1,0 +1,12 @@
+[package]
+name = "collab-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+app-core = { path = "../app-core" }
+serde_json.workspace = true
+tiny_http.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

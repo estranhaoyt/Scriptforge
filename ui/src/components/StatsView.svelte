@@ -1,14 +1,18 @@
 <script lang="ts">
   import { project } from '../lib/project.svelte';
+  import { settings } from '../lib/settings.svelte';
   import { nav } from '../lib/nav.svelte';
   import { scriptStats } from '../lib/stats';
-  import { unitLabelPlural, scriptKindLabel } from '../lib/labels';
+  import { ScriptDuration } from '../lib/duration.svelte';
+  import { fmtDuration } from '../lib/duration';
+  import { unitLabelPlural, scriptKindLabel, plural, countUnits } from '../lib/labels';
   import type { Id } from '../lib/types';
 
   /** Tudo aqui é calculado a partir do projeto: nada é guardado, por isso nunca fica desatualizado. */
   const scripts = $derived(project.scripts);
   let pick = $state<Id | ''>('');
   const sc = $derived(project.script(pick && project.script(pick) ? pick : (scripts[0]?.id ?? null)));
+  const dur = new ScriptDuration(() => sc);
   const kindOf = (id: Id) => project.kindOf(id);
   const st = $derived(sc ? scriptStats(sc.script, project.nameOf, (id) => kindOf(id) === 'location') : null);
   const unitLabel = $derived(sc ? (project.profileOf(sc.script.kind)?.unit_label ?? 'Cena') : 'Cena');
@@ -50,7 +54,7 @@
   {#if sc && st}
     <header class="stats-head">
       <h3>Guião</h3>
-      <select aria-label="Guião" value={sc.id} onchange={(e) => (pick = e.currentTarget.value)}>
+      <select class="pick-script" aria-label="Guião" value={sc.id} onchange={(e) => (pick = e.currentTarget.value)}>
         {#each scripts as s (s.id)}<option value={s.id}>{(s.entity as { name: string }).name}</option>{/each}
       </select>
       <span class="muted">{scriptKindLabel[sc.script.kind]}</span>
@@ -60,10 +64,32 @@
       <div class="tile"><strong>{fmt(st.words)}</strong><span>Palavras</span></div>
       <div class="tile"><strong>{fmt(st.spokenWords)}</strong><span>Palavras faladas</span></div>
       {#if st.panels}<div class="tile"><strong>{fmt(st.panels)}</strong><span>Vinhetas</span></div>{/if}
-      {#if st.minutes}<div class="tile" title="Estimativa pela contagem de palavras"><strong>≈ {st.minutes} min</strong><span>Duração (estimada)</span></div>{/if}
+      {#if dur.value && dur.value.seconds > 0}<div class="tile accent" title="Combina páginas, palavras, tamanho do texto e sílabas"><strong>≈ {fmtDuration(dur.value.seconds)}</strong><span>{dur.value.label} (estimada)</span></div>{/if}
+      {#if dur.value && dur.value.totals.pages}<div class="tile"><strong>{fmt(dur.value.totals.pages)}</strong><span>Páginas (PDF)</span></div>{/if}
+      {#if dur.value && dur.value.totals.syllables}<div class="tile"><strong>{fmt(dur.value.totals.syllables)}</strong><span>Sílabas faladas</span></div>{/if}
       {#if st.longest}<div class="tile"><strong>{fmt(st.longest.words)}</strong><span>Mais longa: {st.longest.title}</span></div>{/if}
       {#if st.shortest}<div class="tile"><strong>{fmt(st.shortest.words)}</strong><span>Mais curta: {st.shortest.title}</span></div>{/if}
     </div>
+
+    {#if dur.value && dur.value.methods.length}
+      <div class="panel duration-panel">
+        <h3>Como se calcula {dur.value.label === 'Duração' ? 'a duração' : 'o tempo de leitura'}</h3>
+        <p class="muted">
+          Entre {fmtDuration(dur.value.low)} e {fmtDuration(dur.value.high)} conforme o método; o valor mostrado é a média pesada.
+          O ritmo base ({settings.forKind(sc.script.kind).reading_wpm} palavras por minuto) muda-se nas definições do tipo de guião.
+        </p>
+        <ul class="methods">
+          {#each dur.value.methods as m (m.id)}
+            <li>
+              <span class="m-name">{m.label}</span>
+              <span class="m-bar" aria-hidden="true"><i style={`width:${Math.round(m.weight * 100)}%`}></i></span>
+              <span class="m-val">{fmtDuration(m.seconds)} <small>· {Math.round(m.weight * 100)}%</small></span>
+              <span class="m-note muted">{m.note}</span>
+            </li>
+          {/each}
+        </ul>
+      </div>
+    {/if}
 
     <div class="stat-cols">
       <div class="panel">
@@ -74,7 +100,7 @@
               <li>
                 <button type="button" class="bar-name" onclick={() => nav.openCharacter(s.id)}>{project.nameOf(s.id) ?? 'em falta'}</button>
                 <span class="bar-track"><span class="bar-fill" style={`width:${(s.words / maxSpeaker) * 100}%`}></span></span>
-                <span class="bar-val">{fmt(s.words)} <small>palavras · {s.speeches} {s.speeches === 1 ? "fala" : "falas"} · {s.scenes} {s.scenes === 1 ? unitLabel.toLowerCase() : unitLabelPlural(unitLabel).toLowerCase()}</small></span>
+                <span class="bar-val">{fmt(s.words)} <small>{s.words === 1 ? 'palavra' : 'palavras'} · {plural(s.speeches, 'fala', 'falas')} · {countUnits(s.scenes, unitLabel)}</small></span>
               </li>
             {/each}
           </ul>

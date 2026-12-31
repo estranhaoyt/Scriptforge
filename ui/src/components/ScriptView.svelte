@@ -3,7 +3,10 @@
   import { tick, untrack } from 'svelte';
   import { project, newId } from '../lib/project.svelte';
   import { nav } from '../lib/nav.svelte';
-  import { scriptKindLabel, unitLabelPlural } from '../lib/labels';
+  import { collab } from '../lib/collab.svelte';
+  import { scriptKindLabel, unitLabelPlural, plural } from '../lib/labels';
+  import { ScriptDuration } from '../lib/duration.svelte';
+  import { fmtDuration } from '../lib/duration';
   import type { Id, ScriptKind } from '../lib/types';
 
   let creating = $state(false);
@@ -13,6 +16,7 @@
   const sc = $derived(project.script(nav.scriptId));
   const profile = $derived(sc ? project.profileOf(sc.script.kind) : undefined);
   const unitLabel = $derived(profile?.unit_label ?? 'Cena');
+  const dur = new ScriptDuration(() => project.script(nav.scriptId));
   const canExport = $derived(sc ? sc.script.kind === 'film' || sc.script.kind === 'series' : false);
 
   // Escolhe um guião e uma cena por omissão.
@@ -153,6 +157,12 @@
         <button class="btn icon" title="Novo guião" onclick={() => (creating = true)}>+</button>
       </div>
       <div class="kind-badge">{scriptKindLabel[sc.script.kind]}</div>
+      {#if dur.value && dur.value.seconds > 0}
+        <div class="dur-chip" title="{dur.value.label} estimada; os detalhes estão em Estatísticas">
+          <strong>≈ {fmtDuration(dur.value.seconds)}</strong>
+          <span>{dur.value.totals.pages ? plural(dur.value.totals.pages, 'página', 'páginas') : plural(dur.value.totals.words, 'palavra', 'palavras')}</span>
+        </div>
+      {/if}
       <div class="row script-actions">
         <input class="script-name" value={sc.script.name} aria-label="Nome do guião" onblur={(e) => renameScript(e.currentTarget)} onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
         <button class="btn icon" title="Mover o guião para o lixo" aria-label="Mover o guião para o lixo" onclick={trashScript}>🗑</button>
@@ -186,6 +196,7 @@
           kinds={profile?.block_kinds ?? []}
           scriptKind={sc.script.kind}
           {unitLabel}
+          readonly={!collab.canWrite}
           oncurrent={(uid) => (currentUid = uid)}
         />
       {/key}

@@ -3,6 +3,9 @@ import Document from '@tiptap/extension-document';
 import Text from '@tiptap/extension-text';
 import Suggestion from '@tiptap/suggestion';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import { Fragment, type Node as PMNodeT } from '@tiptap/pm/model';
+import { lis } from './unitsync';
 import { splitBlockAs } from '@tiptap/pm/commands';
 import type { Block, Id, Inline, Unit } from './types';
 import { blockLabelFor } from './labels';
@@ -29,6 +32,8 @@ export interface EditorHost {
   createEntity: (kind: 'character' | 'location', name: string) => Promise<Id | null>;
   newId: () => Id;
   onChange: () => void;
+  /** Blocos onde outras pessoas estão a escrever agora (id do bloco -> quem). */
+  peerBlocks: () => Map<Id, { name: string; color: string }[]>;
 }
 
 /** O que costuma seguir-se a cada tipo de bloco, por tipo de guião (Enter no fim do bloco). */
@@ -55,7 +60,8 @@ function makeBlock(host: EditorHost) {
     content: 'inline*',
     defining: true,
     addAttributes() {
-      return { kind: { default: 'action' }, bid: { default: null } };
+      // `tc`: o tempo da fala (dobragem, vídeo). Não se vê aqui, mas tem de acompanhar o bloco, senão a primeira edição apagava-o.
+      return { kind: { default: 'action' }, bid: { default: null }, tc: { default: null, rendered: false, parseHTML: () => null } };
     },
     parseHTML() {
       return [{ tag: 'div[data-block]' }];
@@ -116,7 +122,7 @@ function makeBlock(host: EditorHost) {
       };
     },
     addProseMirrorPlugins() {
-      return [uniqueIdsPlugin(host), boundaryPlugin(host)];
+      return [uniqueIdsPlugin(host), boundaryPlugin(host), presencePlugin(host)];
     },
   });
 }
@@ -125,12 +131,16 @@ function makeBlock(host: EditorHost) {
  * Divide o histórico em ações: escrever, apagar e mexer na estrutura (Enter, mudar o tipo de bloco,
  * inserir menção) são passos diferentes. Assim Ctrl+Z volta atrás uma ação, não tudo de uma vez.
  */
+/** Verdadeiro enquanto se aplica ao documento o que veio de fora. */
+let remoting = false;
+
 function boundaryPlugin(host: EditorHost) {
   let last: 'insert' | 'delete' | 'struct' | null = null;
   return new Plugin({
     key: new PluginKey('undoBoundary'),
     view: () => ({
       update(view, prev) {
+        if (remoting) return; // alterações de outras pessoas não são ações minhas
         const a = prev.doc;
         const b = view.state.doc;
         if (b.eq(a)) return;
@@ -142,6 +152,128 @@ function boundaryPlugin(host: EditorHost) {
       },
     }),
   });
+}
+
+/** Marca os blocos onde outras pessoas estão a escrever: uma barra com a cor delas e o nome. */
+function presencePlugin(host: EditorHost) {
+  return new Plugin({
+    key: new PluginKey('presence'),
+    props: {
+      decorations(state) {
+        const peers = host.peerBlocks();
+        if (!peers.size) return null;
+        const decos: Decoration[] = [];
+        state.doc.descendants((node, pos) => {
+          if (node.type.name !== 'scriptBlock') return false;
+          const who = peers.get(node.attrs.bid as Id);
+          if (who?.length) {
+            decos.push(
+              Decoration.node(pos, pos + node.nodeSize, {
+                class: 'peer-here',
+                style: `--pc:${who[0].color}`,
+                'data-peer': who.map((w) => w.name).join(', '),
+              }),
+            );
+          }
+          return false;
+        });
+        return DecorationSet.create(state.doc, decos);
+      },
+    },
+  });
+}
+
+/** Pede ao editor para redesenhar as marcas de presença (sem mexer no texto). */
+export function refreshPresence(editor: Editor) {
+  editor.view.dispatch(editor.state.tr.setMeta('presence', true).setMeta('addToHistory', false));
+}
+
+const keyOf = (n: PMNodeT): string => (n.type.name === 'sceneTitle' ? `u:${n.attrs.uid}` : `b:${n.attrs.bid}`);
+
+/**
+ * Faz o documento do editor ficar igual a `desired` mexendo só no que mudou: o cursor, a seleção e o
+ * scroll de quem está a escrever ficam onde estavam. Não conta como edição minha (não grava, não entra
+ * no histórico). Devolve falso se não conseguiu e teve de recarregar tudo.
+ */
+export function patchDoc(editor: Editor, desired: Unit[], newId: () => Id): boolean {
+  const { state, view } = editor;
+  const schema = state.schema;
+  const target = unitsToDoc(desired, newId);
+  const next = (target.content ?? []).map((j) => {
+    const node = schema.nodeFromJSON(j);
+    return { key: keyOf(node), node };
+  });
+  const old: { key: string; node: PMNodeT; pos: number }[] = [];
+  state.doc.forEach((node, pos) => old.push({ key: keyOf(node), node, pos }));
+
+  const oldIdx = new Map(old.map((o, i) => [o.key, i]));
+  const seq = next.map((n) => oldIdx.get(n.key) ?? -1);
+  const existing = next.map((_, i) => i).filter((i) => seq[i] >= 0);
+  const keep = lis(existing.map((i) => seq[i]));
+  const stable = existing.filter((_, k) => keep.has(k));
+
+  const tr = state.tr;
+  const map = (p: number) => tr.mapping.map(p);
+  const end = state.doc.content.size;
+  try {
+    let oi = 0;
+    let ni = 0;
+    for (const s of [...stable, next.length]) {
+      const o = s === next.length ? old.length : seq[s];
+      if (oi < o || ni < s) {
+        const from = oi < old.length ? old[oi].pos : end;
+        const to = o < old.length ? old[o].pos : end;
+        tr.replaceWith(map(from), map(to), next.slice(ni, s).map((x) => x.node));
+      }
+      if (s < next.length) {
+        const a = old[o];
+        const b = next[s].node;
+        // Quem escreve pode ter um espaço no fim do bloco (acabou de o escrever e ainda vai continuar).
+        // Os guiões gravam sem esse espaço, por isso o que vem de fora não o tem: nunca o apagar.
+        const last = a.node.lastChild;
+        const tail = last?.isText ? (last.text!.match(/\s+$/)?.[0] ?? '') : '';
+        const bLast = b.lastChild;
+        const bEndsWithSpace = !!bLast?.isText && /\s$/.test(bLast.text!);
+        const bContent = tail && !bEndsWithSpace ? b.content.append(Fragment.from(schema.text(tail))) : b.content;
+        const sameAttrs = a.node.attrs.kind === b.attrs.kind && JSON.stringify(a.node.attrs.tc) === JSON.stringify(b.attrs.tc);
+        if (!sameAttrs || !a.node.content.eq(bContent)) {
+          const at = map(a.pos);
+          if (!sameAttrs) tr.setNodeMarkup(at, undefined, { ...a.node.attrs, kind: b.attrs.kind, tc: b.attrs.tc });
+          const start = a.node.content.findDiffStart(bContent);
+          if (start !== null) {
+            const e = a.node.content.findDiffEnd(bContent)!;
+            let [ea, eb] = [e.a, e.b];
+            const overlap = start - Math.min(ea, eb);
+            if (overlap > 0) (ea += overlap), (eb += overlap);
+            // só o trecho que mudou: o resto do texto (e o cursor dentro dele) fica como está
+            tr.replaceWith(tr.mapping.map(a.pos + 1 + start), tr.mapping.map(a.pos + 1 + ea), bContent.cut(start, eb));
+          }
+        }
+      }
+      oi = o + 1;
+      ni = s + 1;
+    }
+    if (!tr.docChanged) return true;
+    tr.setMeta('remote', true).setMeta('addToHistory', false).setMeta('preventUpdate', true);
+    remoting = true;
+    try {
+      view.dispatch(tr);
+    } finally {
+      remoting = false;
+    }
+    return true;
+  } catch {
+    // Estrutura que não encaixa: recarrega tudo, mantendo o cursor no mesmo bloco.
+    const memo = captureSelection(editor);
+    remoting = true;
+    try {
+      editor.commands.setContent(target as never, false);
+    } finally {
+      remoting = false;
+    }
+    restoreSelection(editor, memo);
+    return false;
+  }
 }
 
 /** Garante um ID único e não nulo em cada bloco e cena (ao dividir um nó o ID era copiado). */
@@ -504,7 +636,8 @@ function blockFrom(b: PMNode): Block {
     tail.text = tail.text.replace(/\s+$/, '');
     if (!tail.text) content.pop();
   }
-  return { id: b.attrs?.bid as Id, kind: b.attrs?.kind as string, content };
+  const tc = b.attrs?.tc as Block['tc'];
+  return tc ? { id: b.attrs?.bid as Id, kind: b.attrs?.kind as string, content, tc } : { id: b.attrs?.bid as Id, kind: b.attrs?.kind as string, content };
 }
 
 /** Documento contínuo -> unidades do domínio. Cada título de cena abre uma unidade. */
@@ -539,7 +672,7 @@ export function unitsToDoc(units: Unit[], newId: () => Id): PMNode {
     for (const b of u.blocks) {
       content.push({
         type: 'scriptBlock',
-        attrs: { kind: b.kind, bid: b.id },
+        attrs: { kind: b.kind, bid: b.id, tc: b.tc ?? null },
         content: b.content.map((i) =>
           i.type === 'text' ? { type: 'text', text: i.text } : { type: 'mention', attrs: { id: i.target } },
         ),

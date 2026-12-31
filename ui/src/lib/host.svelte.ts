@@ -1,7 +1,9 @@
-import { call } from './backend';
+import { actorKey, call, joinSession } from './backend';
+import { collab } from './collab.svelte';
 import { project } from './project.svelte';
 import { nav } from './nav.svelte';
 import { tour } from './tour.svelte';
+import type { Settings } from './settings';
 
 export interface ProjectInfo {
   name: string;
@@ -13,6 +15,12 @@ export interface AppState {
   path: string | null;
   root: string;
   projects: ProjectInfo[];
+  /** Definições da aplicação (o Rust é a fonte de verdade). */
+  settings?: Settings;
+  /** Esta janela é de um convidado: não vê caminhos nem a lista de projetos do dono. */
+  guest?: boolean;
+  /** Onde o servidor de rede escuta, se houver (dev-server ou partilha ativa). */
+  net?: { port: number; addrs: string[] } | null;
 }
 
 /** Que projeto está aberto e quais existem. A escolha de projeto vive aqui; o conteúdo, no `project`. */
@@ -20,13 +28,22 @@ class HostState {
   app = $state<AppState | null>(null);
   error = $state<string | null>(null);
   busy = $state(false);
+  /** O convite do endereço (`?join=`), enquanto a pessoa ainda não escolheu o nome e entrou. */
+  joinToken = $state<string | null>(null);
+  /** Este endereço exige um convite (abriste o servidor de alguém sem ligação de convite). */
+  denied = $state(false);
+  /** O diálogo de partilha está aberto. */
+  sharePanel = $state(false);
 
   private async run(request: Record<string, unknown>): Promise<boolean> {
     this.busy = true;
     try {
       const r = await call<AppState>(request);
+      this.denied = r.code === 'unauthorized';
+      if (this.denied && collab.guest) collab.end(r.error ?? 'A partilha terminou.');
       this.error = r.ok ? null : (r.error ?? 'erro desconhecido');
       if (r.ok && r.data) this.app = r.data as AppState;
+      if (this.app?.net) collab.net = this.app.net;
       return r.ok;
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
@@ -38,7 +55,53 @@ class HostState {
 
   /** Arranque: vê se já há projeto aberto (o último é reaberto pelo servidor). */
   async boot() {
-    if (await this.run({ op: 'app_state' }) && this.app?.open) await project.load();
+    collab.guest = actorKey.get() !== null;
+    // Ligação de convite e ainda sem chave: primeiro a pessoa escolhe o nome (ecrã de entrada).
+    const token = new URLSearchParams(location.search).get('join');
+    if (token && !collab.guest) {
+      this.joinToken = token;
+      return;
+    }
+    if ((await this.run({ op: 'app_state' })) && this.app?.open) {
+      await project.load();
+      collab.start();
+    }
+  }
+
+  /** Convidado: entra com o convite e o nome que escolheu. */
+  async join(name: string): Promise<boolean> {
+    if (!this.joinToken) return false;
+    this.busy = true;
+    try {
+      const r = await joinSession(this.joinToken, name);
+      if (!r.ok) {
+        this.error = r.error ?? 'Não consegui entrar neste projeto.';
+        return false;
+      }
+      this.error = null;
+      collab.guest = true;
+      this.joinToken = null;
+      // o convite sai do endereço: não fica no histórico nem em marcadores
+      history.replaceState(null, '', location.pathname);
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : String(e);
+      return false;
+    } finally {
+      this.busy = false;
+    }
+    await this.boot();
+    return true;
+  }
+
+  /** Convidado: sai do projeto partilhado. */
+  async leave() {
+    await collab.leave();
+    collab.reset();
+    collab.guest = false;
+    project.reset();
+    this.app = null;
+    this.error = null;
+    collab.end('Saíste do projeto partilhado. Para voltar a entrar, usa a ligação de convite.');
   }
 
   private async enter(request: Record<string, unknown>) {
@@ -48,6 +111,7 @@ class HostState {
     nav.reset();
     if (this.app?.open) {
       await project.load();
+      collab.start();
       // Quem cria o primeiro projeto a partir do lançador também vê o tutorial.
       if (tour.shouldAutoStart()) tour.start();
     }

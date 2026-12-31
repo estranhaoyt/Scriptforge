@@ -1,4 +1,4 @@
-use crate::{Block, GallerySection, Id, Inline, NodeTarget, ScriptKind, Slide, Unit};
+use crate::{Block, GallerySection, Id, Inline, NodeTarget, ScriptKind, Slide, Timecode, Unit};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +108,46 @@ pub enum Command {
         script: Id,
         unit: Id,
     },
+    /// Insere uma cena inteira depois de `after` (ou no início, se `after` for nulo ou já não existir no fim).
+    InsertUnit {
+        script: Id,
+        unit: Unit,
+        after: Option<Id>,
+    },
+    /// Muda a posição de uma cena. Se a cena já não existe, não faz nada.
+    MoveUnit {
+        script: Id,
+        unit: Id,
+        after: Option<Id>,
+    },
+    /// Insere um bloco depois de `after` (nulo: no início; âncora que já não existe: no fim).
+    InsertBlock {
+        script: Id,
+        unit: Id,
+        block: Block,
+        after: Option<Id>,
+    },
+    /// Altera um bloco. Com `base`, se o texto mudou entretanto (outra pessoa escreveu aqui), fundem-se as duas
+    /// escritas em vez de uma apagar a outra. Se o bloco já foi removido, não faz nada: apagar ganha.
+    UpdateBlock {
+        script: Id,
+        unit: Id,
+        block: Id,
+        #[serde(default)]
+        kind: Option<String>,
+        #[serde(default)]
+        content: Option<Vec<Inline>>,
+        #[serde(default)]
+        base: Option<Vec<Inline>>,
+        #[serde(default)]
+        tc: Option<TcPatch>,
+    },
+    /// Remove um bloco. Se já não existe, não faz nada.
+    RemoveBlock {
+        script: Id,
+        unit: Id,
+        block: Id,
+    },
     RenameUnit {
         script: Id,
         unit: Id,
@@ -216,4 +256,12 @@ pub enum Command {
     Restore {
         id: Id,
     },
+}
+
+/// Como mudar o timecode de um bloco.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum TcPatch {
+    Clear,
+    Set(Timecode),
 }

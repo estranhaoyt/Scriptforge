@@ -6,16 +6,56 @@ declare global {
   }
 }
 
-/** Mesma API em dois transportes: `invoke` no Tauri, HTTP no servidor de desenvolvimento. */
+/**
+ * Convidado: a chave secreta que o servidor deu ao entrar. Vive só neste separador (sessionStorage):
+ * fechar o separador sai da sessão, e duas pessoas no mesmo computador não partilham a chave.
+ */
+const KEY = 'sf_key';
+function storage(): Storage | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+export const actorKey = {
+  get: (): string | null => storage()?.getItem(KEY) ?? null,
+  set: (k: string) => storage()?.setItem(KEY, k),
+  clear: () => storage()?.removeItem(KEY),
+};
+
+/** Mesma API em dois transportes: `invoke` no Tauri, HTTP no servidor (de desenvolvimento ou de partilha). */
 export async function call<T = unknown>(request: Record<string, unknown>): Promise<ApiResponse<T>> {
   const body = JSON.stringify(request);
   if (window.__TAURI_INTERNALS__) {
     const out = await window.__TAURI_INTERNALS__.invoke('api', { body });
     return JSON.parse(out as string);
   }
-  const res = await fetch('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const key = actorKey.get();
+  if (key) headers['X-Actor-Key'] = key;
+  const res = await fetch('/api', { method: 'POST', headers, body });
+  // 401/403/413 trazem JSON com `code` e `error`: a interface mostra a mensagem em vez de "HTTP 401".
+  try {
+    return (await res.json()) as ApiResponse<T>;
+  } catch {
+    throw new Error(`O servidor não respondeu como esperado (HTTP ${res.status}).`);
+  }
+}
+
+export interface Joined { key: string; id: number; role: 'editor' | 'viewer'; name: string; color: string }
+
+/** Entrar num projeto partilhado com o convite do endereço. Guarda a chave neste separador. */
+export async function joinSession(token: string, name: string): Promise<ApiResponse<Joined>> {
+  const res = await fetch('/join', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, name }) });
+  let r: ApiResponse<Joined>;
+  try {
+    r = await res.json();
+  } catch {
+    throw new Error(`O servidor não respondeu como esperado (HTTP ${res.status}).`);
+  }
+  if (r.ok && r.data) actorKey.set(r.data.key);
+  return r;
 }
 
 /** No Tauri as imagens vêm do esquema `sfasset` (Windows: http://sfasset.localhost); no dev-server, de /asset. */

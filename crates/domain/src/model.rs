@@ -9,12 +9,26 @@ pub enum Inline {
     Ref { target: Id },
 }
 
+/// Marcação de tempo de um bloco (dobragem, vídeo...), em milissegundos: não depende dos fotogramas
+/// por segundo, que são uma definição de apresentação.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Timecode {
+    pub start_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<u64>,
+}
+
+/// 100 horas: acima disto é quase de certeza um engano ao escrever.
+pub const MAX_TIMECODE_MS: u64 = 100 * 3_600_000;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Block {
     pub id: Id,
     /// Validado contra o perfil do guião.
     pub kind: String,
     pub content: Vec<Inline>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tc: Option<Timecode>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -29,6 +29,7 @@ dependencies = [
  "serde_json",
  "store",
  "tempfile",
+ "uuid",
 ]
 
 [[package]]
@@ -87,6 +88,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e4de3bc4ea267985becf712dc6d9eed8b04c953b3fcfb339ebc87acd9804901"
 
 [[package]]
+name = "collab-server"
+version = "0.0.1"
+dependencies = [
+ "app-core",
+ "serde_json",
+ "tempfile",
+ "tiny_http",
+]
+
+[[package]]
 name = "cpufeatures"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -110,9 +121,7 @@ name = "dev-server"
 version = "0.0.1"
 dependencies = [
  "app-core",
- "persist-fs",
- "store",
- "tiny_http",
+ "collab-server",
 ]
 
 [[package]]

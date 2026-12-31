@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Tipo de guião. Cada tipo tem um perfil declarativo (dados, não código).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScriptKind {
     Film,

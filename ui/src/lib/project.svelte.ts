@@ -1,5 +1,6 @@
 import { call } from './backend';
-import type { ApiResponse, Backlink, Character, Command, Entry, Id, Location, Media, MindMap, Note, Presentation, Profile, Script, Snapshot } from './types';
+import { collab } from './collab.svelte';
+import type { ApiResponse, Backlink, Character, Command, Delta, Entry, Id, Location, Media, MindMap, Note, Presentation, Profile, Script, Snapshot } from './types';
 
 type Listener = () => void;
 
@@ -78,13 +79,42 @@ class ProjectState {
     return () => this.listeners.delete(fn);
   }
 
-  private apply<T>(res: ApiResponse<T>): ApiResponse<T> {
-    // As respostas podem chegar fora de ordem: nunca voltar a um estado mais antigo.
+  /**
+   * Incorpora uma resposta do servidor no estado (projeto completo ou só o que mudou) sem mexer no erro
+   * visível. As respostas podem chegar fora de ordem: nunca se volta a um estado mais antigo.
+   */
+  ingest(res: ApiResponse) {
+    if (res.code === 'unauthorized') {
+      collab.end(res.error ?? 'A sessão terminou.');
+      return;
+    }
+    if (res.collab) collab.ingest(res.collab);
     if (res.snapshot && res.snapshot.seq >= (this.snap?.seq ?? -1)) {
       this.snap = res.snapshot;
+      collab.seen(res.snapshot.ev);
       this.listeners.forEach((l) => l());
+    } else if (res.delta) {
+      this.applyDelta(res.delta);
     }
-    this.error = res.ok ? null : (res.error ?? 'erro desconhecido');
+  }
+
+  /** Funde o que outra pessoa mudou no estado atual (só as entradas alteradas, nunca o projeto todo). */
+  private applyDelta(d: Delta) {
+    if (!this.snap || d.seq < this.snap.seq) return; // mais antigo do que o que já tenho
+    const byId = new Map(this.snap.entries.map((e) => [e.id, e]));
+    for (const e of d.entries) byId.set(e.id, e);
+    for (const id of d.removed) byId.delete(id);
+    // a mesma ordem do servidor (por ID), para as listas não saltarem
+    const entries = [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    this.snap = { ...this.snap, seq: d.seq, ev: d.ev, entries };
+    collab.seen(d.ev);
+    this.listeners.forEach((l) => l());
+  }
+
+  private apply<T>(res: ApiResponse<T>): ApiResponse<T> {
+    this.ingest(res);
+    if (res.code === 'unauthorized') this.error = res.error ?? 'A sessão terminou.';
+    else this.error = res.ok ? null : (res.error ?? 'erro desconhecido');
     return res;
   }
 
@@ -103,6 +133,7 @@ class ProjectState {
   load = () => this.send({ op: 'snapshot' });
   /** Larga o projeto atual (ao trocar ou fechar). */
   reset() {
+    collab.reset();
     this.snap = null;
     this.error = null;
     this.epoch++;

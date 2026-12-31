@@ -10,6 +10,7 @@ edition = "2021"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 app-core = { path = "../crates/app-core" }
+collab-server = { path = "../crates/collab-server" }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

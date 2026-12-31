@@ -75,3 +75,10 @@ export const sectionLabel: Record<string, string> = {
 export const sections = ['references', 'expressions', 'wardrobe'] as const;
 
 export const unitLabelPlural = (label: string) => (label === 'Cena' ? 'Cenas' : label + 's');
+
+/** "1 palavra" / "3 palavras" */
+export const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+export const countWords = (n: number): string => plural(n, 'palavra', 'palavras');
+/** "1 cena" / "3 cenas", conforme o tipo de guião (Cena, Take, Página, Ato, Segmento). */
+export const countUnits = (n: number, unitLabel: string): string =>
+  `${n} ${n === 1 ? unitLabel.toLowerCase() : unitLabelPlural(unitLabel).toLowerCase()}`;

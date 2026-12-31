@@ -7,7 +7,12 @@ use thiserror::Error;
 const DEFAULT_MAX_STEPS: usize = 10_000;
 const DEFAULT_MAX_BYTES: usize = 256 * 1024 * 1024;
 
+/// Quem fez uma alteração. A pessoa que está a usar a app é sempre `LOCAL`; os convidados têm números próprios.
+pub type Author = u32;
+pub const LOCAL: Author = 0;
+
 struct Group {
+    author: Author,
     changes: Vec<Change>,
     bytes: usize,
 }
@@ -46,6 +51,7 @@ pub enum Origin {
 pub struct Event {
     pub changed: Vec<Id>,
     pub origin: Origin,
+    pub author: Author,
 }
 
 type Listener = Box<dyn FnMut(&Event) + Send>;
@@ -118,10 +124,10 @@ impl<R: ProjectRepository> Store<R> {
         }
     }
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        self.can_undo_by(LOCAL)
     }
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+        self.can_redo_by(LOCAL)
     }
 
     pub fn subscribe(&mut self, f: impl FnMut(&Event) + Send + 'static) {
@@ -132,8 +138,21 @@ impl<R: ProjectRepository> Store<R> {
         self.transaction(vec![cmd])
     }
 
+    pub fn dispatch_as(&mut self, author: Author, cmd: Command) -> Result<Event, StoreError> {
+        self.transaction_as(author, vec![cmd])
+    }
+
     /// Vários comandos como um só passo de undo. Se um falha, nada fica aplicado.
     pub fn transaction(&mut self, cmds: Vec<Command>) -> Result<Event, StoreError> {
+        self.transaction_as(LOCAL, cmds)
+    }
+
+    /// Como `transaction`, mas o passo de undo fica a pertencer a `author`.
+    pub fn transaction_as(
+        &mut self,
+        author: Author,
+        cmds: Vec<Command>,
+    ) -> Result<Event, StoreError> {
         let mut all: Vec<Change> = Vec::new();
         for cmd in &cmds {
             match self.project.apply(cmd) {
@@ -151,58 +170,99 @@ impl<R: ProjectRepository> Store<R> {
         let event = Event {
             changed: ids(&all),
             origin: Origin::Command,
+            author,
         };
         if !all.is_empty() {
             let bytes = weigh(&all);
             self.push_undo(Group {
+                author,
                 changes: all,
                 bytes,
             });
-            self.redo.clear();
+            // uma alteração nova só invalida o "refazer" de quem a fez
+            self.redo.retain(|g| g.author != author);
         }
         self.emit(&event);
         Ok(event)
     }
 
     pub fn undo(&mut self) -> Result<Option<Event>, StoreError> {
-        let Some(group) = self.undo.pop() else {
+        self.undo_by(LOCAL)
+    }
+
+    pub fn redo(&mut self) -> Result<Option<Event>, StoreError> {
+        self.redo_by(LOCAL)
+    }
+
+    pub fn can_undo_by(&self, author: Author) -> bool {
+        self.undo.iter().any(|g| g.author == author)
+    }
+
+    pub fn can_redo_by(&self, author: Author) -> bool {
+        self.redo.iter().any(|g| g.author == author)
+    }
+
+    /// Desfaz o último passo de `author`, mesmo que outras pessoas tenham feito passos depois. Num guião
+    /// reverte-se só o que esta pessoa mudou; se outra pessoa mexeu depois na mesma coisa (que não é um
+    /// guião), dá conflito e nada muda. Sem passos para desfazer, devolve `None`.
+    pub fn undo_by(&mut self, author: Author) -> Result<Option<Event>, StoreError> {
+        let Some(idx) = self.undo.iter().rposition(|g| g.author == author) else {
             return Ok(None);
         };
+        let targets: Vec<Change> = self.undo[idx]
+            .changes
+            .iter()
+            .rev()
+            .map(Change::inverted)
+            .collect();
+        let produced = self.rebase_all(&targets)?;
+        let group = self.undo.remove(idx);
         self.undo_bytes -= group.bytes;
-        let inverse: Vec<Change> = group.changes.iter().rev().map(Change::inverted).collect();
-        self.project.revert_changes(&group.changes);
-        if let Err(e) = self.repo.write_changes(&inverse) {
-            self.project.apply_changes(&group.changes);
-            self.undo_bytes += group.bytes;
-            self.undo.push(group);
-            return Err(e.into());
-        }
         let event = Event {
-            changed: ids(&group.changes),
+            changed: ids(&produced),
             origin: Origin::Undo,
+            author,
         };
         self.redo.push(group);
         self.emit(&event);
         Ok(Some(event))
     }
 
-    pub fn redo(&mut self) -> Result<Option<Event>, StoreError> {
-        let Some(group) = self.redo.pop() else {
+    pub fn redo_by(&mut self, author: Author) -> Result<Option<Event>, StoreError> {
+        let Some(idx) = self.redo.iter().rposition(|g| g.author == author) else {
             return Ok(None);
         };
-        self.project.apply_changes(&group.changes);
-        if let Err(e) = self.repo.write_changes(&group.changes) {
-            self.project.revert_changes(&group.changes);
-            self.redo.push(group);
-            return Err(e.into());
-        }
+        let targets = self.redo[idx].changes.clone();
+        let produced = self.rebase_all(&targets)?;
+        let group = self.redo.remove(idx);
         let event = Event {
-            changed: ids(&group.changes),
+            changed: ids(&produced),
             origin: Origin::Redo,
+            author,
         };
         self.push_undo(group);
         self.emit(&event);
         Ok(Some(event))
+    }
+
+    /// Aplica as alterações ao estado atual e grava-as; se algo falha, volta tudo atrás.
+    fn rebase_all(&mut self, targets: &[Change]) -> Result<Vec<Change>, StoreError> {
+        let mut produced: Vec<Change> = Vec::new();
+        for t in targets {
+            match self.project.rebase(t) {
+                Ok(Some(c)) => produced.push(c),
+                Ok(None) => {}
+                Err(e) => {
+                    self.project.revert_changes(&produced);
+                    return Err(e.into());
+                }
+            }
+        }
+        if let Err(e) = self.repo.write_changes(&produced) {
+            self.project.revert_changes(&produced);
+            return Err(e.into());
+        }
+        Ok(produced)
     }
 
     /// Importa bytes para o repositório e devolve o hash a usar em `AddMedia`.
@@ -424,5 +484,262 @@ mod tests {
         s.redo().unwrap();
         s.redo().unwrap();
         assert_eq!(s.history_len(), (2, 0));
+    }
+
+    // ---- vários autores ----
+
+    use domain::{Block, Inline, ScriptKind, Unit};
+    const ANA: Author = 1;
+    const RUI: Author = 2;
+
+    fn text_block(i: u128, text: &str) -> Block {
+        Block {
+            id: id(i),
+            kind: "action".into(),
+            content: vec![Inline::Text { text: text.into() }],
+            tc: None,
+        }
+    }
+
+    /// Guião com duas cenas (ids 10 e 20), vazias.
+    fn shared_script() -> Store<MemRepo> {
+        let mut s = store();
+        s.transaction(vec![
+            Command::CreateScript {
+                id: id(5),
+                name: "F".into(),
+                kind: ScriptKind::Film,
+            },
+            Command::InsertUnit {
+                script: id(5),
+                unit: Unit {
+                    id: id(10),
+                    title: "Um".into(),
+                    blocks: vec![],
+                },
+                after: None,
+            },
+            Command::InsertUnit {
+                script: id(5),
+                unit: Unit {
+                    id: id(20),
+                    title: "Dois".into(),
+                    blocks: vec![],
+                },
+                after: Some(id(10)),
+            },
+        ])
+        .unwrap();
+        s
+    }
+
+    fn scene_texts(s: &Store<MemRepo>, unit: u128) -> Vec<String> {
+        let Resolved::Live(Entity::Script(sc)) = s.project().resolve(id(5)) else {
+            panic!()
+        };
+        sc.units
+            .iter()
+            .find(|u| u.id == id(unit))
+            .unwrap()
+            .blocks
+            .iter()
+            .map(|b| match &b.content[..] {
+                [Inline::Text { text }] => text.clone(),
+                _ => String::new(),
+            })
+            .collect()
+    }
+
+    fn insert(
+        s: &mut Store<MemRepo>,
+        who: Author,
+        unit: u128,
+        b: u128,
+        text: &str,
+        after: Option<u128>,
+    ) {
+        s.dispatch_as(
+            who,
+            Command::InsertBlock {
+                script: id(5),
+                unit: id(unit),
+                block: text_block(b, text),
+                after: after.map(id),
+            },
+        )
+        .unwrap();
+    }
+
+    fn persisted_matches(s: &Store<MemRepo>) {
+        let loaded = s.repo().load().unwrap().unwrap();
+        for e in s.project().entries() {
+            assert_eq!(
+                loaded.get(*e.0),
+                s.project().get(*e.0),
+                "persistência diverge"
+            );
+        }
+    }
+
+    #[test]
+    fn undo_reverts_only_my_blocks_in_a_shared_script() {
+        let mut s = shared_script();
+        insert(&mut s, ANA, 10, 101, "da Ana", None);
+        insert(&mut s, RUI, 20, 201, "do Rui", None);
+        insert(&mut s, RUI, 10, 102, "do Rui na cena 1", Some(101));
+        assert_eq!(scene_texts(&s, 10), ["da Ana", "do Rui na cena 1"]);
+
+        // a Ana desfaz: só some o bloco dela; os do Rui ficam
+        s.undo_by(ANA).unwrap().unwrap();
+        assert_eq!(scene_texts(&s, 10), ["do Rui na cena 1"]);
+        assert_eq!(scene_texts(&s, 20), ["do Rui"]);
+        persisted_matches(&s);
+        assert!(!s.can_undo_by(ANA) && s.can_redo_by(ANA));
+
+        // o Rui continua a poder desfazer o dele, e o "refazer" da Ana não se perdeu
+        insert(&mut s, RUI, 20, 202, "outro do Rui", Some(201));
+        assert!(s.can_redo_by(ANA));
+        s.redo_by(ANA).unwrap().unwrap();
+        assert_eq!(
+            scene_texts(&s, 10),
+            ["da Ana", "do Rui na cena 1"],
+            "volta ao sítio certo"
+        );
+        persisted_matches(&s);
+
+        s.undo_by(RUI).unwrap().unwrap(); // o último do Rui: "outro do Rui"
+        assert_eq!(scene_texts(&s, 20), ["do Rui"]);
+        assert_eq!(scene_texts(&s, 10), ["da Ana", "do Rui na cena 1"]);
+    }
+
+    #[test]
+    fn undo_of_a_text_edit_keeps_what_the_other_person_wrote_in_the_same_block() {
+        let mut s = shared_script();
+        insert(&mut s, ANA, 10, 101, "O cais ao amanhecer", None);
+        let base = vec![Inline::Text {
+            text: "O cais ao amanhecer".into(),
+        }];
+        let edit = |text: &str| Command::UpdateBlock {
+            script: id(5),
+            unit: id(10),
+            block: id(101),
+            kind: None,
+            content: Some(vec![Inline::Text { text: text.into() }]),
+            base: Some(base.clone()),
+            tc: None,
+        };
+        s.dispatch_as(ANA, edit("EXT. O cais ao amanhecer"))
+            .unwrap();
+        s.dispatch_as(RUI, edit("O cais ao amanhecer, vazio"))
+            .unwrap();
+        assert_eq!(scene_texts(&s, 10), ["EXT. O cais ao amanhecer, vazio"]);
+        s.undo_by(ANA).unwrap().unwrap();
+        assert_eq!(scene_texts(&s, 10), ["O cais ao amanhecer, vazio"]);
+        s.redo_by(ANA).unwrap().unwrap();
+        assert_eq!(scene_texts(&s, 10), ["EXT. O cais ao amanhecer, vazio"]);
+        persisted_matches(&s);
+    }
+
+    #[test]
+    fn undo_of_a_removed_block_puts_it_back_in_place_and_skips_what_is_gone() {
+        let mut s = shared_script();
+        insert(&mut s, ANA, 10, 101, "a", None);
+        insert(&mut s, ANA, 10, 102, "b", Some(101));
+        insert(&mut s, ANA, 10, 103, "c", Some(102));
+        s.dispatch_as(
+            ANA,
+            Command::RemoveBlock {
+                script: id(5),
+                unit: id(10),
+                block: id(102),
+            },
+        )
+        .unwrap();
+        // o Rui acrescenta entretanto um bloco a seguir ao "a"
+        insert(&mut s, RUI, 10, 104, "rui", Some(101));
+        s.undo_by(ANA).unwrap().unwrap();
+        // o "b" volta logo a seguir ao "a" (o bloco que estava antes dele); o do Rui fica depois
+        assert_eq!(scene_texts(&s, 10), ["a", "b", "rui", "c"]);
+        persisted_matches(&s);
+    }
+
+    #[test]
+    fn undo_conflicts_when_someone_changed_the_same_non_script_entity() {
+        let mut s = store();
+        s.dispatch_as(
+            ANA,
+            Command::CreateCharacter {
+                id: id(1),
+                name: "Maria".into(),
+            },
+        )
+        .unwrap();
+        s.dispatch_as(
+            ANA,
+            Command::Rename {
+                id: id(1),
+                name: "Maria José".into(),
+            },
+        )
+        .unwrap();
+        s.dispatch_as(
+            RUI,
+            Command::Rename {
+                id: id(1),
+                name: "Mariana".into(),
+            },
+        )
+        .unwrap();
+        let err = s.undo_by(ANA).unwrap_err();
+        assert!(
+            matches!(err, StoreError::Domain(DomainError::Conflict(_))),
+            "{err:?}"
+        );
+        // nada mudou, e o passo continua lá para tentar mais tarde
+        assert_eq!(name_of(&s, id(1)), "Mariana");
+        assert!(s.can_undo_by(ANA));
+        // o Rui desfaz o dele; agora a Ana já consegue
+        s.undo_by(RUI).unwrap().unwrap();
+        assert_eq!(name_of(&s, id(1)), "Maria José");
+        s.undo_by(ANA).unwrap().unwrap();
+        assert_eq!(name_of(&s, id(1)), "Maria");
+        persisted_matches(&s);
+    }
+
+    #[test]
+    fn a_new_command_only_clears_my_own_redo() {
+        let mut s = shared_script();
+        insert(&mut s, ANA, 10, 101, "a", None);
+        insert(&mut s, RUI, 20, 201, "r", None);
+        s.undo_by(ANA).unwrap();
+        s.undo_by(RUI).unwrap();
+        assert!(s.can_redo_by(ANA) && s.can_redo_by(RUI));
+        insert(&mut s, RUI, 20, 202, "r2", None);
+        assert!(s.can_redo_by(ANA), "o refazer da Ana mantém-se");
+        assert!(
+            !s.can_redo_by(RUI),
+            "o do Rui foi invalidado pela sua alteração nova"
+        );
+        // sem passos para desfazer: nada acontece
+        assert!(s.undo_by(99).unwrap().is_none());
+    }
+
+    #[test]
+    fn events_carry_the_author() {
+        let mut s = shared_script();
+        let seen = Arc::new(Mutex::new(vec![]));
+        let sink = seen.clone();
+        s.subscribe(move |e| sink.lock().unwrap().push((e.author, e.origin)));
+        insert(&mut s, ANA, 10, 101, "a", None);
+        s.undo_by(ANA).unwrap();
+        s.redo_by(ANA).unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                (ANA, Origin::Command),
+                (ANA, Origin::Undo),
+                (ANA, Origin::Redo)
+            ]
+        );
     }
 }

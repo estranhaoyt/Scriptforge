@@ -1,0 +1,27 @@
+const { chromium } = require('playwright');
+const base = 'http://127.0.0.1:8796';
+(async () => {
+  const b = await chromium.launch(); const page = await b.newPage({ viewport: { width: 1360, height: 800 } });
+  await page.addInitScript(() => { try { localStorage.setItem('sf.tour', 'done'); } catch {} });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto(base + '/'); await page.waitForSelector('.rail');
+  const snap = await (await page.request.post(base + '/api', { data: { op: 'snapshot' } })).json();
+  const film = snap.snapshot.entries.find((e) => e.entity.entity === 'script' && e.entity.kind === 'film');
+  const pdf = await (await page.request.post(base + '/api', { data: { op: 'export_pdf', script: film.id } })).json();
+  const raw = Buffer.from(pdf.data.data_b64, 'base64').toString('latin1');
+  const pdfPages = (raw.match(/\/Type \/Page /g) || []).length - 1;
+  await page.click('.rail .tab[aria-label="Estatísticas"]');
+  await page.selectOption('select.pick-script', film.id);
+  await page.waitForSelector('.duration-panel'); await page.waitForTimeout(900);
+  const tiles = await page.$$eval('.tiles .tile', (t) => t.map((x) => x.textContent.replace(/\s+/g, ' ').trim()));
+  console.log('PDF real:', pdfPages, 'páginas');
+  console.log(tiles.filter((t) => /Páginas|Duração|Sílabas/.test(t)).join(' | '));
+  console.log((await page.$$eval('.duration-panel .methods li', (l) => l.map((x) => x.textContent.replace(/\s+/g, ' ').trim()))).join('\n'));
+  await page.screenshot({ path: '/tmp/s-dur-stats.png' });
+  await page.click('.rail .tab[aria-label="Guião"]'); await page.waitForTimeout(900);
+  console.log('chip:', await page.$eval('.dur-chip', (e) => e.textContent.replace(/\s+/g, ' ').trim()));
+  await page.click('.rail .tab[aria-label="Quadro"]'); await page.waitForTimeout(500);
+  console.log('quadro:', await page.$eval('.board-head, header', (e) => e.textContent.replace(/\s+/g, ' ').trim()).catch(() => '?'));
+  console.log('cartão:', await page.$eval('.words', (e) => e.textContent.trim()));
+  await b.close();
+})();

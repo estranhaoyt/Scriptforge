@@ -23,6 +23,10 @@ pub enum DomainError {
     NodeNotFound(Id),
     #[error("só se pode pôr imagens nos slides: {0} não é uma imagem")]
     NotAnImage(Id),
+    #[error("timecode inválido: o fim tem de ser depois do início e ficar abaixo de 100 horas")]
+    InvalidTimecode,
+    #[error("outra pessoa alterou {0} entretanto, por isso não dá para desfazer ou refazer isto")]
+    Conflict(Id),
     #[error("máximo de {0} etiquetas por item")]
     TooManyTags(usize),
     #[error("o grupo {0} não existe no mapa")]

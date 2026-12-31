@@ -3,17 +3,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use app_core::Host;
-use std::sync::Mutex;
+use collab_server::{lock, Config, ShareController};
+use std::sync::{Arc, Mutex};
 use tauri::{http::Response, Manager};
 
-struct AppState(Mutex<Host>);
+/// Porta preferida para partilhar na rede local (se estiver ocupada, usa outra livre).
+const SHARE_PORT: u16 = 7878;
+
+struct AppState(Arc<ShareController>);
 
 #[tauri::command]
 fn api(state: tauri::State<AppState>, body: String) -> String {
-    match state.0.lock() {
-        Ok(mut h) => h.handle_json(&body),
-        Err(_) => r#"{"ok":false,"error":"estado interno bloqueado, reinicia a aplicação"}"#.to_string(),
-    }
+    // O servidor de rede só existe enquanto o projeto está partilhado: o controlador abre e fecha-o.
+    state.0.api(&body)
 }
 
 fn main() {
@@ -37,7 +39,25 @@ fn main() {
             } else {
                 host.reopen_last();
             }
-            app.manage(AppState(Mutex::new(host)));
+            // Os convidados abrem a mesma interface num navegador, servida a partir dos ficheiros embutidos.
+            let handle = app.handle().clone();
+            let static_files: collab_server::StaticFn = Arc::new(move |url: &str| {
+                let path = match url.trim_start_matches('/') {
+                    "" => "index.html",
+                    p => p,
+                };
+                handle
+                    .asset_resolver()
+                    .get(path.to_string())
+                    .map(|a| (a.bytes, a.mime_type))
+            });
+            let cfg = Config {
+                // o dono fala com a app por `invoke`, nunca por HTTP: nenhum pedido de rede é dono
+                trust_loopback: false,
+                static_files: Some(static_files),
+            };
+            let ctl = ShareController::new(Arc::new(Mutex::new(host)), cfg, SHARE_PORT);
+            app.manage(AppState(Arc::new(ctl)));
             Ok(())
         })
         // sfasset://localhost/<hash> (Windows: http://sfasset.localhost/<hash>)
@@ -46,7 +66,7 @@ fn main() {
             let found = ctx
                 .app_handle()
                 .try_state::<AppState>()
-                .and_then(|st| st.0.lock().ok().and_then(|h| h.asset(&hash)));
+                .and_then(|st| lock(st.0.host()).asset(&hash));
             match found {
                 Some((bytes, mime)) => Response::builder()
                     .header("Content-Type", mime)

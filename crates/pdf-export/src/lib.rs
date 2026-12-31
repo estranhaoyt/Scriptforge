@@ -204,7 +204,26 @@ fn flatten(project: &Project, content: &[Inline]) -> String {
         .to_string()
 }
 
+/// Número de páginas de texto (sem a folha de rosto) que o PDF exportado terá.
+/// Usa o mesmo motor de paginação da exportação, por isso as duas contagens coincidem sempre.
+pub fn count_pages(project: &Project, script: Id) -> Result<usize, PdfError> {
+    let (_, w) = layout(project, script)?;
+    // a primeira página é a folha de rosto; uma última página sem nenhuma linha não conta
+    let body = w.pages.len().saturating_sub(1);
+    let last_empty = w.pages.last().is_some_and(|p| p.ops.is_empty());
+    Ok(if last_empty && body > 0 {
+        body - 1
+    } else {
+        body
+    })
+}
+
 pub fn export(project: &Project, script: Id) -> Result<Vec<u8>, PdfError> {
+    let (name, w) = layout(project, script)?;
+    Ok(build_pdf(&name, w.pages))
+}
+
+fn layout(project: &Project, script: Id) -> Result<(String, Writer), PdfError> {
     let s = match project.resolve(script) {
         Resolved::Live(Entity::Script(s)) | Resolved::Trashed(Entity::Script(s)) => s,
         _ => return Err(PdfError::NotAScript),
@@ -309,7 +328,7 @@ pub fn export(project: &Project, script: Id) -> Result<Vec<u8>, PdfError> {
         w.y -= LEAD;
     }
 
-    Ok(build_pdf(&s.name, w.pages))
+    Ok((s.name.clone(), w))
 }
 
 fn build_pdf(title: &str, mut pages: Vec<Page>) -> Vec<u8> {
@@ -405,6 +424,7 @@ mod tests {
             id: Id::new(),
             kind: kind.into(),
             content,
+            tc: None,
         };
         let t = |s: &str| Inline::Text { text: s.into() };
         let mut blocks = vec![
@@ -486,5 +506,44 @@ mod tests {
         assert_eq!(win_ansi('Ç'), 0xc7);
         assert_eq!(win_ansi('—'), 0x97);
         assert_eq!(win_ansi('猫'), b'?');
+    }
+
+    #[test]
+    fn count_pages_matches_the_exported_pdf() {
+        let t = |s: &str| Inline::Text { text: s.into() };
+        let (mut p, sc) = project_with_script();
+        // um guião vazio: só a folha de rosto, zero páginas de texto
+        let empty = Id::new();
+        p.apply(&Command::CreateScript {
+            id: empty,
+            name: "Vazio".into(),
+            kind: ScriptKind::Film,
+        })
+        .unwrap();
+        assert_eq!(count_pages(&p, empty).unwrap(), 0);
+        for n in [1usize, 30, 120, 400] {
+            let units = vec![Unit {
+                id: Id::new(),
+                title: "Cena".into(),
+                blocks: (0..n)
+                    .map(|i| Block {
+                        id: Id::new(),
+                        kind: if i % 3 == 0 { "action" } else { "dialogue" }.into(),
+                        content: vec![t(
+                            "Palavra palavra palavra palavra palavra palavra palavra palavra.",
+                        )],
+                        tc: None,
+                    })
+                    .collect(),
+            }];
+            p.apply(&Command::SetUnits { script: sc, units }).unwrap();
+            let pdf = String::from_utf8_lossy(&export(&p, sc).unwrap()).into_owned();
+            let in_pdf = pdf.matches("/Type /Page ").count();
+            assert_eq!(count_pages(&p, sc).unwrap() + 1, in_pdf, "n = {n}");
+        }
+        assert_eq!(
+            count_pages(&p, Id::new()).unwrap_err(),
+            PdfError::NotAScript
+        );
     }
 }
