@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 const { build } = createRequire(new URL('../ui/package.json', import.meta.url))('esbuild');
 import assert from 'node:assert/strict';
@@ -9,7 +10,7 @@ const out = join(tmpdir(), 'sf-unit-ui.mjs');
 await build({
   stdin: {
     contents: `export * from './ui/src/lib/syllables.ts'; export * from './ui/src/lib/timecode.ts'; export * from './ui/src/lib/duration.ts'; export * from './ui/src/lib/merge.ts'; export * from './ui/src/lib/unitsync.ts';`,
-    resolveDir: new URL('..', import.meta.url).pathname,
+    resolveDir: fileURLToPath(new URL('..', import.meta.url)),
   },
   bundle: true, format: 'esm', outfile: out, platform: 'node', logLevel: 'error',
 });

@@ -4,6 +4,7 @@
 //        --signature <ficheiro.sig> [--notes <ficheiro.md>] [--out latest.json]
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { versionFromTag } from './set-version.mjs';
 
 const REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
@@ -35,7 +36,7 @@ function arg(name) {
   return i > 0 ? process.argv[i + 1] : undefined;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const need = (n) => arg(n) ?? (() => { throw new Error(`Falta --${n}.`); })();
     const installer = need('installer');

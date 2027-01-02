@@ -4,10 +4,11 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { versionFromTag, patchCargo, patchConf } from '../scripts/set-version.mjs';
 import { buildLatest } from '../scripts/make-latest-json.mjs';
 
-const root = resolve(new URL('..', import.meta.url).pathname);
+const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 let fails = 0;
 const t = (name, fn) => { try { fn(); } catch (e) { fails++; console.error('FALHOU', name, '\n ', e.message); } };
 

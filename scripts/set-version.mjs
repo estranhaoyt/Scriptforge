@@ -3,6 +3,7 @@
 // Uso: node scripts/set-version.mjs v1.2.3 [pasta-raiz]
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 // MAJOR.MINOR.PATCH, com pré-lançamento opcional (-beta.1). Igual a `app_core::updates::version_from_tag`.
 const SEMVER = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:-[0-9A-Za-z.-]+)?$/;
@@ -36,7 +37,7 @@ export function patchCargo(text, version) {
   return out.join('\n');
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [tag, root = '.'] = process.argv.slice(2);
   const version = tag && versionFromTag(tag);
   if (!version) {
