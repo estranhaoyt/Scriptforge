@@ -44,6 +44,21 @@ pub struct PdfSettings {
     pub page_numbers: bool,
 }
 
+impl PdfSettings {
+    /// As opções que o motor de PDF entende.
+    pub fn to_options(&self) -> pdf_export::PdfOptions {
+        pdf_export::PdfOptions {
+            paper: match self.paper {
+                Paper::A4 => pdf_export::Paper::A4,
+                Paper::Letter => pdf_export::Paper::Letter,
+            },
+            font_size: f64::from(self.font_size),
+            title_page: self.title_page,
+            page_numbers: self.page_numbers,
+        }
+    }
+}
+
 impl Default for PdfSettings {
     fn default() -> Self {
         PdfSettings {
@@ -120,6 +135,8 @@ pub struct Settings {
     pub script_language: ScriptLang,
     /// Tipo de guião sugerido ao criar um novo.
     pub default_kind: ScriptKind,
+    /// Procura atualizações sozinha ao abrir a app (só no desktop). Instalar pede sempre confirmação.
+    pub auto_check_updates: bool,
     pub pdf: PdfSettings,
     pub kinds: BTreeMap<ScriptKind, KindSettings>,
 }
@@ -130,6 +147,7 @@ impl Default for Settings {
             ui_language: UiLang::PtPt,
             script_language: ScriptLang::Pt,
             default_kind: ScriptKind::Film,
+            auto_check_updates: true,
             pdf: PdfSettings::default(),
             kinds: ScriptKind::ALL
                 .iter()
@@ -325,5 +343,17 @@ mod tests {
         s.kinds.get_mut(&ScriptKind::Dubbing).unwrap().language = Some(ScriptLang::En);
         assert_eq!(s.language_of(ScriptKind::Dubbing), ScriptLang::En);
         assert_eq!(s.language_of(ScriptKind::Film), ScriptLang::Pt);
+    }
+
+    #[test]
+    fn update_check_is_on_by_default_and_survives_old_files() {
+        assert!(Settings::default().auto_check_updates);
+        // um settings.json de uma versão anterior não tem o campo: fica ligado
+        let old: Settings = serde_json::from_str(r#"{"ui_language":"en"}"#).unwrap();
+        assert!(old.auto_check_updates);
+        let off: Settings = serde_json::from_str(r#"{"auto_check_updates":false}"#).unwrap();
+        assert!(!off.auto_check_updates);
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
+        assert!(!back.auto_check_updates);
     }
 }

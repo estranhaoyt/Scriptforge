@@ -163,7 +163,8 @@ impl Host {
         Ok(())
     }
 
-    fn set_open(&mut self, dir: &Path, session: Session<FolderRepo>) {
+    fn set_open(&mut self, dir: &Path, mut session: Session<FolderRepo>) {
+        session.set_pdf_options(self.settings.pdf.to_options());
         // trocar de projeto termina a partilha do anterior (a sessão antiga deixa de existir)
         self.open = Some((dir.to_path_buf(), session));
         self.remembered.last = Some(dir.to_path_buf());
@@ -212,6 +213,8 @@ impl Host {
             "path": self.open.as_ref().map(|(p, _)| p),
             "root": self.root,
             "settings": self.settings,
+            // as definições por tipo de guião precisam de saber os tipos de bloco, mesmo sem projeto aberto
+            "profiles": crate::profiles(),
             "projects": self.list(),
             "net": self.net,
         })
@@ -225,6 +228,7 @@ impl Host {
             "path": null,
             "root": null,
             "settings": self.settings,
+            "profiles": crate::profiles(),
             "projects": [],
             "net": null,
         }})
@@ -249,6 +253,9 @@ impl Host {
         s.sanitize();
         s.validate()?;
         self.save_settings(&s)?;
+        if let Some((_, session)) = &mut self.open {
+            session.set_pdf_options(s.pdf.to_options());
+        }
         self.settings = s;
         Ok(())
     }
@@ -346,6 +353,8 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use domain::Id;
 
     fn host(dir: &Path) -> Host {
         Host::new(dir.join("projetos"), dir.join("estado.json"))
@@ -606,5 +615,59 @@ mod tests {
             call_as(&mut h, guest, json!({"op":"snapshot"}))["ok"],
             false
         );
+    }
+
+    #[test]
+    fn pdf_settings_reach_the_open_project_and_new_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut h = host(tmp.path());
+        call(&mut h, json!({"op":"project_create","name":"Curta"}));
+        let sc = Id::new();
+        call(
+            &mut h,
+            json!({"op":"dispatch","command":{"cmd":"create_script","id":sc,"name":"Maré","kind":"film"}}),
+        );
+        let units: Vec<Value> = (0..150)
+            .map(|i| {
+                json!({"id": Id::new(), "title": format!("Cena {i}"), "blocks": [
+                    {"id": Id::new(), "kind": "action", "content": [{"type":"text","text":"Palavra palavra palavra palavra palavra palavra palavra palavra palavra."}]}
+                ]})
+            })
+            .collect();
+        let r = call(
+            &mut h,
+            json!({"op":"dispatch","command":{"cmd":"set_units","script":sc,"units":units}}),
+        );
+        assert_eq!(r["ok"], true, "{r}");
+        let pages = |h: &mut Host| {
+            call(h, json!({"op":"page_count","script":sc}))["data"]["pages"]
+                .as_u64()
+                .unwrap()
+        };
+        let media = |h: &mut Host| {
+            let r = call(h, json!({"op":"export_pdf","script":sc}));
+            let bytes = STANDARD
+                .decode(r["data"]["data_b64"].as_str().unwrap())
+                .unwrap();
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+        let normal = pages(&mut h);
+        assert!(media(&mut h).contains("/MediaBox [0 0 595 842]"));
+
+        let mut s = call(&mut h, json!({"op":"app_state"}))["data"]["settings"].clone();
+        s["pdf"]["font_size"] = json!(16);
+        s["pdf"]["paper"] = json!("letter");
+        assert_eq!(
+            call(&mut h, json!({"op":"settings_set","settings":s}))["ok"],
+            true
+        );
+        assert!(pages(&mut h) > normal, "letra maior, mais páginas");
+        assert!(media(&mut h).contains("/MediaBox [0 0 612 792]"));
+
+        // outro projeto aberto depois já nasce com as definições
+        let path = h.open.as_ref().unwrap().0.clone();
+        call(&mut h, json!({"op":"project_close"}));
+        call(&mut h, json!({"op":"project_open","path":path}));
+        assert!(media(&mut h).contains("/MediaBox [0 0 612 792]"));
     }
 }

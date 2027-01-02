@@ -2,7 +2,7 @@
 
 Aplicação de escrita de guiões, offline primeiro, modular de raiz. Arquitetura no documento "Arquitetura da aplicação de guiões".
 
-## Estado: Fase 5 concluída (edição em conjunto e estimativa de duração)
+## Estado: Fase 5b concluída (definições, campos por tipo, Final Draft, interface em inglês); falta a cloud (Fase 6)
 
 | Parte | O que faz |
 |---|---|
@@ -10,8 +10,11 @@ Aplicação de escrita de guiões, offline primeiro, modular de raiz. Arquitetur
 | `crates/store` | Estado único, transações, undo/redo, eventos. Define a porta de persistência. |
 | `crates/persist-fs` | Projeto em pasta: JSON por entidade, escrita atómica, imagens por SHA-256. |
 | `crates/fountain` | Exportação Fountain (filme e série). |
+| `crates/fdx` | Exportação Final Draft (`.fdx`: filme, série e teatro). A importação está em `crates/importers`. |
+| `crates/pdf-export` | PDF configurável (papel, tamanho da letra, folha de rosto, numeração). |
 | `crates/app-core` | `Session` (um projeto) e `Host` (criar, abrir, fechar e lembrar projetos). API JSON única. |
 | `crates/collab-server` | Servidor HTTP da partilha: convites, chaves por pessoa, papéis (dono, editor, leitor), cabeçalhos de segurança. |
+| `scripts/` | `set-version.mjs` (versão da tag) e `make-latest-json.mjs` (o ficheiro que a app lê para se atualizar). |
 | `crates/dev-server` | Mesma API por HTTP para desenvolver e testar a interface num browser (`--share` abre-a à rede). |
 | `ui/` | Svelte 5 + TipTap: lançador de projetos, editor contínuo, personagens, galeria, tutorial. |
 | `src-tauri/` | Shell desktop Tauri 2 (expõe `api`, o diálogo de pastas e serve as imagens). |
@@ -37,7 +40,13 @@ Aplicação de escrita de guiões, offline primeiro, modular de raiz. Arquitetur
   - **Starc** (`.starc`): guiões de filme/série, BD, rádio e teatro, personagens e locais (com descrição e fotos, que vão para as galerias) e notas. Mapas mentais, galerias, apresentações e mundos do Starc não são importados (o diálogo avisa).
   - **Fountain** (`.fountain`) e **texto** (`.txt`, UTF-8 ou Windows-1252).
   - Os nomes nos diálogos e os locais dos cabeçalhos ligam-se às fichas **por ID**; se já existir uma «Maria», é reutilizada. Tudo entra numa só transação: um Desfazer reverte a importação inteira.
-- Exportar **PDF** (A4, Courier, acentos, folha de rosto, numeração) e `.fountain`.
+- Exportar **PDF** (A4 ou Letter, Courier, acentos, folha de rosto, numeração, tamanho da letra 8 a 16), `.fountain` e **Final Draft** (`.fdx`, só filme, série e teatro). Importar `.fdx` também.
+- **Definições** (botão na barra de cima e no lançador), guardadas fora do projeto e válidas para todos:
+  - **Geral:** língua da interface (português ou inglês), língua do guião (conta as sílabas da dobragem e estima a duração), tipo de guião sugerido ao criar, procurar atualizações ao abrir.
+  - **Por tipo de guião:** língua própria, palavras por minuto, nome de cada bloco, que blocos entram no Tab, timecode e fotogramas por segundo, limite de sílabas por segundo e, na BD, vinhetas por página (a página que passa do limite fica assinalada na lista).
+  - **PDF:** papel, tamanho da letra, folha de rosto e números de página; também mudam a contagem de páginas e a duração estimada.
+- **Timecode por bloco** (quando ligado no tipo de guião): início e fim de cada fala, com as sílabas por segundo calculadas e um aviso acima do limite. Entra na duração estimada.
+- **Interface em inglês:** todo o texto dos ecrãs, do tutorial, dos nomes dos tipos de bloco e das unidades (Cena/Scene, Página/Page...). Os nomes das fichas e o texto do guião são teus e não se traduzem. As mensagens de erro que vêm do motor em Rust continuam em português.
 - Tutorial interativo no primeiro arranque.
 - **Duração estimada** do guião (barra de cima, Quadro e Estatísticas): combina páginas, palavras, caracteres, sílabas e timecodes, com pesos por tipo de guião.
 - **Editar em conjunto, em tempo real:** botão **Partilhar**. Cria convites de editor ou leitor (um link por pessoa, até 16 pessoas); cada pessoa vê quem está em que bloco, e as edições fundem-se sem perder texto (fusão a três vias, histórico de desfazer por pessoa). O dono pode expulsar pessoas e parar a partilha.
@@ -53,11 +62,19 @@ node e2e/e2e5.js     # mapa mental: toque, grupos, setas opcionais (porta 8790, 
 node e2e/e2e6.js     # fase 3: etiquetas, Ctrl+K, quadro, estatísticas, apresentações (porta 8791, projeto novo)
 node e2e/e2e7.js     # fase 4: importar Starc/Fountain/txt, PDF (porta 8792, `--root` novo; correr com LC_ALL=C.UTF-8)
 node e2e/e2e8.js     # fase 5: três browsers a editar em conjunto (porta 8793, `--root` novo)
+node e2e/e2e9.js     # atualizações: shell Tauri simulado (porta 8794, projeto novo)
+node e2e/e2e10.js    # definições, timecode, PDF das definições, Final Draft (porta 8795, projeto novo)
+node e2e/e2e11.js    # interface em inglês e aviso de vinhetas (porta 8797, projeto novo)
+node e2e/unit-i18n.mjs     # todas as chaves de tradução existem em inglês e não sobra texto solto
+node e2e/unit-release.mjs  # scripts de release (versão da tag, latest.json)
 node e2e/tour.js     # tutorial (porta 8787, projeto novo)
 e2e/run-all.sh       # corre tudo, cada teste com servidor novo
 cd src-tauri && cargo install tauri-cli --version "^2" && cargo tauri dev
 ```
 Os projetos novos do desktop ficam em Documentos/ScriptForge (`SCRIPTFORGE_ROOT` muda a pasta).
+
+## Atualizações pelo GitHub
+No desktop, a app procura versões novas no GitHub ao abrir (desligável com a definição `auto_check_updates`) e só instala quando confirmas. Cada versão sai de uma tag `v1.2.3` e é assinada. Passos para a preparar (chaves, segredos, publicar): [UPDATES.md](UPDATES.md).
 
 ## Partilhar para editar em conjunto
 No desktop: **Partilhar → Começar a partilhar**, e envia o link de cada pessoa. A outra pessoa abre-o no browser, sem instalar nada.
@@ -73,6 +90,7 @@ Faz push do repositório para o GitHub. Em **Actions → Build Windows → Run w
 - O diálogo nativo de "Abrir pasta…" abre no desktop, mas só foi verificado até à janela (sem sessão gráfica completa); se falhar, o lançador mostra um campo para colar o caminho.
 - Mapa mental: sem undo separado para o zoom/posição da vista; sem agrupar por seleção múltipla.
 - O importador de Starc foi escrito a partir do código-fonte do Starc 0.8 e testado com um projeto sintético que segue esse formato; ainda **não foi testado com um `.starc` real**. Se algo vier errado, envia o ficheiro.
-- PDF: só Courier e sem folha de rosto configurável; o layout é o mesmo para todos os tipos de guião (indentação por tipo de bloco).
-- Campos próprios de cada perfil (timecode, sílabas por segundo), exportação para Final Draft/FDX e sincronização cloud ainda não existem.
+- PDF: só Courier; o layout é o mesmo para todos os tipos de guião (indentação por tipo de bloco). O Final Draft só descreve filme, série e teatro.
+- Tradução: só português e inglês. Se acrescentares texto novo, envolve-o em `t('…')` e põe a versão inglesa em `ui/src/lib/i18n.en.ts` (o teste `unit-i18n.mjs` avisa do que falta).
+- A sincronização cloud (Fase 6) ainda não existe; a secção «Cloud» das definições vem com ela.
 - Edição em conjunto: testada em loopback e com três browsers na mesma máquina, não numa rede real nem no desktop Tauri em execução (só compila). O leitor e o editor veem as mudanças por consulta repetida (cerca de 4 vezes por segundo), não por websocket. O texto fundido pode juntar duas alterações no mesmo sítio do mesmo bloco; nunca perde letras, mas a ordem pode surpreender.

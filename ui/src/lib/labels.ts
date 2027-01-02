@@ -1,5 +1,14 @@
-// Textos de interface (PT-PT). Os identificadores vêm do domínio; aqui só se traduzem.
-export const scriptKindLabel: Record<string, string> = {
+// Textos de interface (PT-PT na origem; `t()` traduz conforme a língua da interface). Os identificadores vêm do domínio; aqui só se traduzem.
+import { t } from './i18n.svelte';
+
+/** Dicionário cujos valores são traduzidos ao ler (`labels[chave]`), para se poder usar em qualquer sítio sem mudar as chamadas. */
+export function translated(base: Record<string, string>): Record<string, string> {
+  return new Proxy(base, {
+    get: (o, k) => (typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k) ? t(o[k]) : undefined),
+  });
+}
+
+const kindLabels: Record<string, string> = {
   film: 'Filme',
   series: 'Série',
   dubbing: 'Dobragem',
@@ -8,6 +17,7 @@ export const scriptKindLabel: Record<string, string> = {
   video: 'Vídeo',
   radio: 'Rádio',
 };
+export const scriptKindLabel = translated(kindLabels);
 
 /** Nome de cada tipo de bloco, por tipo de guião: o mesmo identificador chama-se diferente conforme o formato. */
 const blockLabels: Record<string, Record<string, string>> = {
@@ -64,21 +74,26 @@ const blockLabels: Record<string, Record<string, string>> = {
 blockLabels.series = blockLabels.film;
 
 export function blockLabelFor(scriptKind: string, kind: string): string {
-  return blockLabels[scriptKind]?.[kind] ?? kind;
+  const raw = blockLabels[scriptKind]?.[kind];
+  return raw ? t(raw) : kind;
 }
 
-export const sectionLabel: Record<string, string> = {
+export const sectionLabel = translated({
   references: 'Referências',
   expressions: 'Expressões',
   wardrobe: 'Guarda-roupa',
-};
+});
 export const sections = ['references', 'expressions', 'wardrobe'] as const;
 
-export const unitLabelPlural = (label: string) => (label === 'Cena' ? 'Cenas' : label + 's');
+/** Nome da unidade do guião (Cena, Take, Página, Ato, Segmento), traduzido. */
+export const unitName = (label: string) => t(label);
+export const unitLabelPlural = (label: string) => t(label === 'Cena' ? 'Cenas' : label + 's');
+export const unitLow = (label: string) => t(label).toLowerCase();
+export const unitsLow = (label: string) => unitLabelPlural(label).toLowerCase();
 
 /** "1 palavra" / "3 palavras" */
-export const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+export const plural = (n: number, one: string, many: string): string => `${n} ${t(n === 1 ? one : many)}`;
 export const countWords = (n: number): string => plural(n, 'palavra', 'palavras');
 /** "1 cena" / "3 cenas", conforme o tipo de guião (Cena, Take, Página, Ato, Segmento). */
 export const countUnits = (n: number, unitLabel: string): string =>
-  `${n} ${n === 1 ? unitLabel.toLowerCase() : unitLabelPlural(unitLabel).toLowerCase()}`;
+  `${n} ${n === 1 ? unitLow(unitLabel) : unitsLow(unitLabel)}`;

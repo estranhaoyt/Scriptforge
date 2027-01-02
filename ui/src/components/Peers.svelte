@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import { collab } from '../lib/collab.svelte';
   import { initials, whereIs } from '../lib/where';
 
@@ -8,9 +9,9 @@
 </script>
 
 {#if collab.sharing || collab.guest}
-  <button class="peers" {onclick} aria-label="Pessoas no projeto" title="Pessoas no projeto">
+  <button class="peers" {onclick} aria-label={t('Pessoas no projeto')} title={t('Pessoas no projeto')}>
     {#each shown as p (p.id)}
-      <span class="avatar" class:offline={!p.online} class:me={p.me} style:--c={p.color} title="{p.name}{p.me ? ' (tu)' : ''} · {whereIs(p)}">{initials(p.name)}</span>
+      <span class="avatar" class:offline={!p.online} class:me={p.me} style:--c={p.color} title={`${p.name}${p.me ? ' ' + t('(tu)') : ''} · ${whereIs(p)}`}>{initials(p.name)}</span>
     {/each}
     {#if extra}<span class="avatar more">+{extra}</span>{/if}
   </button>

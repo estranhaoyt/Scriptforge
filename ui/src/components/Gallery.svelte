@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import { project } from '../lib/project.svelte';
   import { assetUrl, fileToBase64 } from '../lib/backend';
   import { sectionLabel } from '../lib/labels';
@@ -41,7 +42,7 @@
       cmds.push({ cmd: 'add_to_gallery', owner, media: r.data.media, section });
     }
     if (cmds.length) await project.transaction(cmds as never);
-    if (skipped) project.notify(`${skipped} ficheiro(s) ignorado(s): só são aceites imagens.`);
+    if (skipped) project.notify(t('{n} ficheiro(s) ignorado(s): só são aceites imagens.', { n: skipped }));
   }
 </script>
 
@@ -67,7 +68,7 @@
       <div class="gallery-head">
         <h3>{sectionLabel[sec] ?? sec} <span class="count">{items.length}</span></h3>
         <label class="btn ghost small">
-          + Imagens
+          {t('+ Imagens')}
           <input type="file" accept="image/*" multiple hidden onchange={(e) => { if (e.currentTarget.files) addImages(e.currentTarget.files, sec); e.currentTarget.value = ''; }} />
         </label>
       </div>
@@ -77,16 +78,16 @@
             {@const m = project.media(g.media)}
             {#if m}
               <figure class="thumb">
-                <button class="img-btn" onclick={() => (lightbox = m.hash)} aria-label={`Ver ${m.name}`}>
+                <button class="img-btn" onclick={() => (lightbox = m.hash)} aria-label={t('Ver {name}', { name: m.name })}>
                   <img src={assetUrl(m.hash)} alt={m.name} loading="lazy" />
                 </button>
-                <button class="remove" title="Remover da galeria" aria-label="Remover" onclick={() => project.dispatch({ cmd: 'remove_from_gallery', owner, media: g.media })}>×</button>
+                <button class="remove" title={t('Remover da galeria')} aria-label={t('Remover')} onclick={() => project.dispatch({ cmd: 'remove_from_gallery', owner, media: g.media })}>{t('×')}</button>
               </figure>
             {/if}
           {/each}
         </div>
       {:else}
-        <p class="drop-hint">Arrasta imagens para aqui</p>
+        <p class="drop-hint">{t('Arrasta imagens para aqui')}</p>
       {/if}
     </div>
   {/each}

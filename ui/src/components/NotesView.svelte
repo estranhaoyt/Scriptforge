@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import { tick } from 'svelte';
   import { project, newId } from '../lib/project.svelte';
   import { nav } from '../lib/nav.svelte';
@@ -34,8 +35,8 @@
   async function create() {
     const id = newId();
     const taken = new Set(project.notes.map((n) => (n.entity as Note).title));
-    let n = 'Nova nota';
-    for (let i = 2; taken.has(n); i++) n = `Nova nota ${i}`;
+    let n = t('Nova nota');
+    for (let i = 2; taken.has(n); i++) n = t('Nova nota {n}', { n: i });
     if ((await project.dispatch({ cmd: 'create_note', id, title: n })).ok) {
       nav.noteId = id;
       await tick();
@@ -57,7 +58,7 @@
     const label = note.title;
     if ((await project.dispatch({ cmd: 'delete', id: nav.noteId })).ok) {
       nav.noteId = null;
-      project.notify(`“${label}” foi para o lixo.`, true);
+      project.notify(t('“{label}” foi para o lixo.', { label }), true);
     }
   }
 </script>
@@ -65,8 +66,8 @@
 <div class="two-col">
   <aside class="list-col">
     <div class="list-head">
-      <input type="search" placeholder="Procurar notas" bind:value={search} />
-      <button class="btn primary" onclick={create}>Nova</button>
+      <input type="search" placeholder={t('Procurar notas')} bind:value={search} />
+      <button class="btn primary" onclick={create}>{t('Nova')}</button>
     </div>
     <TagFilter kinds={['note']} bind:selected={tagSel} />
     <ul class="entity-list">
@@ -78,7 +79,7 @@
           </button>
         </li>
       {:else}
-        <li class="muted pad">{search || tagSel.length ? 'Nenhuma nota encontrada.' : 'Ainda não há notas. Guarda aqui ideias, worldbuilding e pesquisa.'}</li>
+        <li class="muted pad">{search || tagSel.length ? t('Nenhuma nota encontrada.') : t('Ainda não há notas. Guarda aqui ideias, worldbuilding e pesquisa.')}</li>
       {/each}
     </ul>
   </aside>
@@ -86,22 +87,22 @@
   <section class="sheet">
     {#if note}
       <header class="sheet-head">
-        <input class="name-input" bind:this={titleInput} bind:value={title} onblur={commitTitle} onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} aria-label="Título" />
-        <button class="btn danger-ghost" onclick={trash}>Mover para o lixo</button>
+        <input class="name-input" bind:this={titleInput} bind:value={title} onblur={commitTitle} onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} aria-label={t('Título')} />
+        <button class="btn danger-ghost" onclick={trash}>{t('Mover para o lixo')}</button>
       </header>
       <div class="fields one">
         <label>
-          Texto
-          <textarea rows="16" bind:value={body} onblur={commitBody} placeholder="Ideias, regras do mundo, pesquisa, o que não pode ser esquecido."></textarea>
+          {t('Texto')}
+          <textarea rows="16" bind:value={body} onblur={commitBody} placeholder={t('Ideias, regras do mundo, pesquisa, o que não pode ser esquecido.')}></textarea>
         </label>
       </div>
       <Tags id={nav.noteId!} />
       <AppearsIn id={nav.noteId} />
     {:else}
       <div class="empty-state">
-        <h2>Notas</h2>
-        <p class="muted">Cria uma nota para ideias e worldbuilding. Podes pô-la no mapa mental e ligá-la ao resto.</p>
-        <button class="btn primary" onclick={create}>Nova nota</button>
+        <h2>{t('Notas')}</h2>
+        <p class="muted">{t('Cria uma nota para ideias e worldbuilding. Podes pô-la no mapa mental e ligá-la ao resto.')}</p>
+        <button class="btn primary" onclick={create}>{t('Nova nota')}</button>
       </div>
     {/if}
   </section>

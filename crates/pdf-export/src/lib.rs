@@ -11,15 +11,69 @@ pub enum PdfError {
     NotAScript,
 }
 
-const PAGE_W: f64 = 595.0;
-const PAGE_H: f64 = 842.0;
 const MARGIN_L: f64 = 108.0; // 1,5"
 const MARGIN_R: f64 = 72.0;
 const MARGIN_T: f64 = 72.0;
 const MARGIN_B: f64 = 72.0;
-const SIZE: f64 = 12.0;
-const LEAD: f64 = 12.0;
-const CHAR_W: f64 = 7.2; // Courier: 0,6 × corpo
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Paper {
+    A4,
+    Letter,
+}
+
+/// Opções da exportação. Os valores por omissão são os de sempre: A4, corpo 12, folha de rosto e números.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PdfOptions {
+    pub paper: Paper,
+    /// Corpo da letra em pontos (Courier); limitado a 8–16.
+    pub font_size: f64,
+    pub title_page: bool,
+    pub page_numbers: bool,
+}
+
+impl Default for PdfOptions {
+    fn default() -> Self {
+        PdfOptions {
+            paper: Paper::A4,
+            font_size: 12.0,
+            title_page: true,
+            page_numbers: true,
+        }
+    }
+}
+
+/// Medidas derivadas das opções. As larguras dos blocos contam-se em colunas de Courier (0,6 × corpo),
+/// por isso o desenho mantém as proporções com qualquer tamanho de letra.
+#[derive(Clone, Copy)]
+struct Geo {
+    page_w: f64,
+    page_h: f64,
+    size: f64,
+    lead: f64,
+    char_w: f64,
+    title_page: bool,
+    page_numbers: bool,
+}
+
+impl Geo {
+    fn new(o: &PdfOptions) -> Geo {
+        let size = o.font_size.clamp(8.0, 16.0);
+        let (page_w, page_h) = match o.paper {
+            Paper::A4 => (595.0, 842.0),
+            Paper::Letter => (612.0, 792.0),
+        };
+        Geo {
+            page_w,
+            page_h,
+            size,
+            lead: size,
+            char_w: size * 0.6,
+            title_page: o.title_page,
+            page_numbers: o.page_numbers,
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Font {
@@ -54,8 +108,9 @@ struct Style {
     before: usize,
 }
 
-fn style_for(kind: &str) -> Style {
-    let full = PAGE_W - MARGIN_L - MARGIN_R;
+fn style_for(kind: &str, g: &Geo) -> Style {
+    let full = g.page_w - MARGIN_L - MARGIN_R;
+    let c = g.char_w;
     let s = |indent: f64, width: f64, font, upper, align, before| Style {
         indent,
         width,
@@ -69,11 +124,20 @@ fn style_for(kind: &str) -> Style {
             s(0.0, full, Font::Bold, true, Align::Left, 2)
         }
         "panel" | "visual" => s(0.0, full, Font::Bold, false, Align::Left, 1),
-        "character" => s(158.0, full - 158.0, Font::Regular, true, Align::Left, 1),
+        "character" => s(
+            22.0 * c,
+            full - 22.0 * c,
+            Font::Regular,
+            true,
+            Align::Left,
+            1,
+        ),
         "dialogue" | "line" | "thought" | "narration" => {
-            s(72.0, 252.0, Font::Regular, false, Align::Left, 0)
+            s(10.0 * c, 35.0 * c, Font::Regular, false, Align::Left, 0)
         }
-        "parenthetical" | "direction" => s(115.0, 144.0, Font::Oblique, false, Align::Left, 0),
+        "parenthetical" | "direction" => {
+            s(16.0 * c, 20.0 * c, Font::Oblique, false, Align::Left, 0)
+        }
         "transition" => s(0.0, full, Font::Regular, true, Align::Right, 1),
         "sfx" | "music" | "caption" | "on_screen_text" => {
             s(0.0, full, Font::Oblique, false, Align::Left, 1)
@@ -89,23 +153,25 @@ struct Page {
 struct Writer {
     pages: Vec<Page>,
     y: f64,
+    g: Geo,
 }
 
 impl Writer {
-    fn new() -> Self {
+    fn new(g: Geo) -> Self {
         Writer {
             pages: vec![Page { ops: String::new() }],
-            y: PAGE_H - MARGIN_T,
+            y: g.page_h - MARGIN_T,
+            g,
         }
     }
 
     fn new_page(&mut self) {
         self.pages.push(Page { ops: String::new() });
-        self.y = PAGE_H - MARGIN_T;
+        self.y = self.g.page_h - MARGIN_T;
     }
 
     fn room(&self, lines: usize) -> bool {
-        self.y - (lines as f64) * LEAD >= MARGIN_B - 0.01
+        self.y - (lines as f64) * self.g.lead >= MARGIN_B - 0.01
     }
 
     fn line(&mut self, text: &str, x: f64, font: Font) {
@@ -113,12 +179,12 @@ impl Writer {
         page.ops.push_str(&format!(
             "BT /{} {} Tf {:.2} {:.2} Td ({}) Tj ET\n",
             font.name(),
-            SIZE,
+            self.g.size,
             x,
-            self.y - SIZE,
+            self.y - self.g.size,
             escape(text)
         ));
-        self.y -= LEAD;
+        self.y -= self.g.lead;
     }
 }
 
@@ -207,9 +273,17 @@ fn flatten(project: &Project, content: &[Inline]) -> String {
 /// Número de páginas de texto (sem a folha de rosto) que o PDF exportado terá.
 /// Usa o mesmo motor de paginação da exportação, por isso as duas contagens coincidem sempre.
 pub fn count_pages(project: &Project, script: Id) -> Result<usize, PdfError> {
-    let (_, w) = layout(project, script)?;
-    // a primeira página é a folha de rosto; uma última página sem nenhuma linha não conta
-    let body = w.pages.len().saturating_sub(1);
+    count_pages_with(project, script, &PdfOptions::default())
+}
+
+pub fn count_pages_with(
+    project: &Project,
+    script: Id,
+    opts: &PdfOptions,
+) -> Result<usize, PdfError> {
+    let (_, w) = layout(project, script, opts)?;
+    // com folha de rosto a primeira página não conta; uma última página sem nenhuma linha também não
+    let body = w.pages.len().saturating_sub(usize::from(w.g.title_page));
     let last_empty = w.pages.last().is_some_and(|p| p.ops.is_empty());
     Ok(if last_empty && body > 0 {
         body - 1
@@ -219,24 +293,32 @@ pub fn count_pages(project: &Project, script: Id) -> Result<usize, PdfError> {
 }
 
 pub fn export(project: &Project, script: Id) -> Result<Vec<u8>, PdfError> {
-    let (name, w) = layout(project, script)?;
-    Ok(build_pdf(&name, w.pages))
+    export_with(project, script, &PdfOptions::default())
 }
 
-fn layout(project: &Project, script: Id) -> Result<(String, Writer), PdfError> {
+pub fn export_with(project: &Project, script: Id, opts: &PdfOptions) -> Result<Vec<u8>, PdfError> {
+    let (name, w) = layout(project, script, opts)?;
+    Ok(build_pdf(&name, w.pages, &w.g))
+}
+
+fn layout(project: &Project, script: Id, opts: &PdfOptions) -> Result<(String, Writer), PdfError> {
     let s = match project.resolve(script) {
         Resolved::Live(Entity::Script(s)) | Resolved::Trashed(Entity::Script(s)) => s,
         _ => return Err(PdfError::NotAScript),
     };
-    let mut w = Writer::new();
+    let g = Geo::new(opts);
+    let mut w = Writer::new(g);
 
-    // Folha de rosto
-    w.y = PAGE_H * 0.58;
-    for l in wrap(&s.name.to_uppercase(), 40) {
-        let x = (PAGE_W - l.chars().count() as f64 * CHAR_W) / 2.0;
-        w.line(&l, x, Font::Bold);
+    // Folha de rosto (opcional)
+    if g.title_page {
+        w.y = g.page_h * 0.58;
+        let cols = ((g.page_w - MARGIN_L - MARGIN_R) / g.char_w).floor() as usize;
+        for l in wrap(&s.name.to_uppercase(), cols.clamp(8, 40)) {
+            let x = (g.page_w - l.chars().count() as f64 * g.char_w) / 2.0;
+            w.line(&l, x, Font::Bold);
+        }
+        w.new_page();
     }
-    w.new_page();
 
     for unit in &s.units {
         // Se a unidade não abre com cabeçalho, o título aparece como cabeçalho.
@@ -262,7 +344,7 @@ fn layout(project: &Project, script: Id) -> Result<(String, Writer), PdfError> {
         }
         let mut prev: Option<String> = None;
         for (i, (kind, text)) in items.iter().enumerate() {
-            let st = style_for(kind);
+            let st = style_for(kind, &g);
             let text = if st.upper {
                 text.to_uppercase()
             } else {
@@ -273,7 +355,7 @@ fn layout(project: &Project, script: Id) -> Result<(String, Writer), PdfError> {
             } else {
                 text
             };
-            let cols = ((st.width / CHAR_W).floor() as usize).max(8);
+            let cols = ((st.width / g.char_w).floor() as usize).max(8);
             let lines = wrap(&text, cols);
             if lines.is_empty() {
                 continue;
@@ -310,7 +392,7 @@ fn layout(project: &Project, script: Id) -> Result<(String, Writer), PdfError> {
             if !w.room(need) {
                 w.new_page();
             } else {
-                w.y -= blanks as f64 * LEAD;
+                w.y -= blanks as f64 * g.lead;
             }
             for l in &lines {
                 if !w.room(1) {
@@ -318,31 +400,34 @@ fn layout(project: &Project, script: Id) -> Result<(String, Writer), PdfError> {
                 }
                 let x = match st.align {
                     Align::Left => MARGIN_L + st.indent,
-                    Align::Right => PAGE_W - MARGIN_R - l.chars().count() as f64 * CHAR_W,
+                    Align::Right => g.page_w - MARGIN_R - l.chars().count() as f64 * g.char_w,
                 };
                 w.line(l, x, st.font);
             }
             prev = Some(kind.clone());
         }
         // pequena folga entre unidades
-        w.y -= LEAD;
+        w.y -= g.lead;
     }
 
     Ok((s.name.clone(), w))
 }
 
-fn build_pdf(title: &str, mut pages: Vec<Page>) -> Vec<u8> {
-    // numeração a partir da 2.ª página (a 1.ª é a folha de rosto): "1." na primeira página de texto
-    for (i, p) in pages.iter_mut().enumerate().skip(1) {
-        let label = format!("{}.", i);
-        let x = PAGE_W - MARGIN_R - label.len() as f64 * CHAR_W;
-        p.ops.push_str(&format!(
-            "BT /F1 {} Tf {:.2} {:.2} Td ({}) Tj ET\n",
-            SIZE,
-            x,
-            PAGE_H - 40.0,
-            label
-        ));
+fn build_pdf(title: &str, mut pages: Vec<Page>, g: &Geo) -> Vec<u8> {
+    // Numeração: "1." na primeira página de texto. Com folha de rosto, a 1.ª página não tem número.
+    let skip = usize::from(g.title_page);
+    if g.page_numbers {
+        for (i, p) in pages.iter_mut().enumerate().skip(skip) {
+            let label = format!("{}.", i + 1 - skip);
+            let x = g.page_w - MARGIN_R - label.len() as f64 * g.char_w;
+            p.ops.push_str(&format!(
+                "BT /F1 {} Tf {:.2} {:.2} Td ({}) Tj ET\n",
+                g.size,
+                x,
+                g.page_h - 40.0,
+                label
+            ));
+        }
     }
     // objetos: 1 catálogo, 2 páginas, 3-5 fontes, 6 info, depois (página, conteúdo) por página
     let n = pages.len();
@@ -366,7 +451,8 @@ fn build_pdf(title: &str, mut pages: Vec<Page>) -> Vec<u8> {
         let content_obj = first_page_obj + 2 * i + 1;
         objs.push(
             format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {PAGE_W} {PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents {content_obj} 0 R >>"
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents {content_obj} 0 R >>",
+                g.page_w, g.page_h
             )
             .into_bytes(),
         );
@@ -544,6 +630,119 @@ mod tests {
         assert_eq!(
             count_pages(&p, Id::new()).unwrap_err(),
             PdfError::NotAScript
+        );
+    }
+
+    fn long_script(p: &mut Project, sc: Id, n: usize) {
+        let t = |s: &str| Inline::Text { text: s.into() };
+        let units = vec![Unit {
+            id: Id::new(),
+            title: "Cena".into(),
+            blocks: (0..n)
+                .map(|i| Block {
+                    id: Id::new(),
+                    kind: if i % 3 == 0 { "action" } else { "dialogue" }.into(),
+                    content: vec![t(
+                        "Palavra palavra palavra palavra palavra palavra palavra palavra.",
+                    )],
+                    tc: None,
+                })
+                .collect(),
+        }];
+        p.apply(&Command::SetUnits { script: sc, units }).unwrap();
+    }
+
+    fn pdf_text(p: &Project, sc: Id, o: &PdfOptions) -> String {
+        String::from_utf8_lossy(&export_with(p, sc, o).unwrap()).into_owned()
+    }
+
+    #[test]
+    fn defaults_keep_the_original_output() {
+        let (mut p, sc) = project_with_script();
+        long_script(&mut p, sc, 40);
+        assert_eq!(
+            export(&p, sc).unwrap(),
+            export_with(&p, sc, &PdfOptions::default()).unwrap()
+        );
+        let d = pdf_text(&p, sc, &PdfOptions::default());
+        assert!(d.contains("/MediaBox [0 0 595 842]"));
+        assert!(d.contains("(1.) Tj"));
+    }
+
+    #[test]
+    fn paper_size_changes_the_media_box() {
+        let (mut p, sc) = project_with_script();
+        long_script(&mut p, sc, 10);
+        let o = PdfOptions {
+            paper: Paper::Letter,
+            ..PdfOptions::default()
+        };
+        let l = pdf_text(&p, sc, &o);
+        assert!(l.contains("/MediaBox [0 0 612 792]"));
+        assert!(!l.contains("/MediaBox [0 0 595 842]"));
+    }
+
+    #[test]
+    fn font_size_changes_the_page_count_and_the_two_counts_agree() {
+        let (mut p, sc) = project_with_script();
+        long_script(&mut p, sc, 120);
+        let at = |size: f64| PdfOptions {
+            font_size: size,
+            ..PdfOptions::default()
+        };
+        let small = count_pages_with(&p, sc, &at(8.0)).unwrap();
+        let normal = count_pages_with(&p, sc, &at(12.0)).unwrap();
+        let big = count_pages_with(&p, sc, &at(16.0)).unwrap();
+        assert!(small < normal && normal < big, "{small} {normal} {big}");
+        for size in [8.0, 10.0, 12.0, 14.0, 16.0] {
+            let o = at(size);
+            let pages = pdf_text(&p, sc, &o).matches("/Type /Page ").count();
+            assert_eq!(count_pages_with(&p, sc, &o).unwrap() + 1, pages, "{size}");
+        }
+        // fora dos limites fica nos limites (8–16)
+        assert_eq!(
+            count_pages_with(&p, sc, &at(2.0)).unwrap(),
+            count_pages_with(&p, sc, &at(8.0)).unwrap()
+        );
+        assert_eq!(
+            count_pages_with(&p, sc, &at(99.0)).unwrap(),
+            count_pages_with(&p, sc, &at(16.0)).unwrap()
+        );
+    }
+
+    #[test]
+    fn no_title_page_and_no_numbers() {
+        let (mut p, sc) = project_with_script();
+        long_script(&mut p, sc, 60);
+        let with = PdfOptions::default();
+        let without = PdfOptions {
+            title_page: false,
+            ..with
+        };
+        let n_with = pdf_text(&p, sc, &with).matches("/Type /Page ").count();
+        let n_without = pdf_text(&p, sc, &without).matches("/Type /Page ").count();
+        assert_eq!(
+            n_with,
+            n_without + 1,
+            "uma página a menos sem folha de rosto"
+        );
+        // as páginas de texto são as mesmas nos dois casos
+        assert_eq!(
+            count_pages_with(&p, sc, &with).unwrap(),
+            count_pages_with(&p, sc, &without).unwrap()
+        );
+        // o nome do guião (em maiúsculas) só aparece, como texto da página, na folha de rosto
+        assert!(pdf_text(&p, sc, &with).contains("(MAR"));
+        assert!(!pdf_text(&p, sc, &without).contains("(MAR"));
+        let nn = PdfOptions {
+            page_numbers: false,
+            ..with
+        };
+        let txt = pdf_text(&p, sc, &nn);
+        assert!(!txt.contains("(1.) Tj") && !txt.contains("(2.) Tj"));
+        assert!(
+            pdf_text(&p, sc, &without).contains("(1.) Tj"),
+            "a 1.ª página de texto leva o nº 1"
         );
     }
 }

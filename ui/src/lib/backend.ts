@@ -1,3 +1,4 @@
+import { tCore as tr } from './i18n-core';
 import type { ApiResponse } from './types';
 
 declare global {
@@ -24,6 +25,12 @@ export const actorKey = {
   clear: () => storage()?.removeItem(KEY),
 };
 
+/** Comandos próprios do shell desktop (atualizações). No navegador não existem: devolve `null`. */
+export async function native<T = unknown>(cmd: string, args?: Record<string, unknown>): Promise<T | null> {
+  if (!window.__TAURI_INTERNALS__) return null;
+  return (await window.__TAURI_INTERNALS__.invoke(cmd, args)) as T;
+}
+
 /** Mesma API em dois transportes: `invoke` no Tauri, HTTP no servidor (de desenvolvimento ou de partilha). */
 export async function call<T = unknown>(request: Record<string, unknown>): Promise<ApiResponse<T>> {
   const body = JSON.stringify(request);
@@ -39,7 +46,7 @@ export async function call<T = unknown>(request: Record<string, unknown>): Promi
   try {
     return (await res.json()) as ApiResponse<T>;
   } catch {
-    throw new Error(`O servidor não respondeu como esperado (HTTP ${res.status}).`);
+    throw new Error(tr('O servidor não respondeu como esperado (HTTP {status}).', { status: res.status }));
   }
 }
 
@@ -52,7 +59,7 @@ export async function joinSession(token: string, name: string): Promise<ApiRespo
   try {
     r = await res.json();
   } catch {
-    throw new Error(`O servidor não respondeu como esperado (HTTP ${res.status}).`);
+    throw new Error(tr('O servidor não respondeu como esperado (HTTP {status}).', { status: res.status }));
   }
   if (r.ok && r.data) actorKey.set(r.data.key);
   return r;

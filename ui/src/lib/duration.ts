@@ -1,3 +1,4 @@
+import { tCore as tr } from './i18n-core';
 /**
  * Duração estimada de um guião.
  *
@@ -88,7 +89,7 @@ const SKIP = new Set(['character']);
 const PAUSE_PER_SPEECH = 0.4;
 
 const FALLBACK_LANG: Lang = 'pt';
-const pl = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const pl = (n: number, one: string, many: string) => `${n} ${tr(n === 1 ? one : many)}`;
 
 interface Tally {
   units: number;
@@ -178,20 +179,20 @@ function secondsFor(t: Tally, o: DurationOptions): { words: number; chars: numbe
 export function estimateDuration(script: Pick<Script, 'kind' | 'units'>, nameOf: (id: Id) => string | null, o: DurationOptions): Duration {
   const kind = script.kind;
   const t = tally(script.units, kind, nameOf, o.lang);
-  const label = kind === 'comic' ? 'Tempo de leitura' : 'Duração';
+  const label = kind === 'comic' ? tr('Tempo de leitura') : tr('Duração');
   const totals: DurationTotals = { units: t.units, pages: o.pages, words: t.words, spokenWords: t.spokenWords, chars: t.chars, syllables: t.syllables, speeches: t.speeches };
   if (t.words === 0 && t.fixed === 0) return { label, seconds: 0, low: 0, high: 0, methods: [], totals };
 
   const s = secondsFor(t, o);
   const w = { ...(WEIGHTS[kind] ?? WEIGHTS.film) };
   const raw: Omit<Estimate, 'weight'>[] = [
-    { id: 'words', label: 'Palavras', seconds: s.words, note: `${pl(t.words, 'palavra', 'palavras')} a ${Math.round(o.wpm)} por minuto, mais pausas entre falas e tempos fixos` },
-    { id: 'chars', label: 'Tamanho do texto', seconds: s.chars, note: `${pl(t.chars, 'caractere', 'caracteres')} de texto corrido` },
-    { id: 'syllables', label: 'Sílabas', seconds: s.syllables, note: `${pl(t.syllables, 'sílaba', 'sílabas')} nas falas; o resto pelo número de palavras` },
+    { id: 'words', label: tr('Palavras'), seconds: s.words, note: tr('{words} a {wpm} por minuto, mais pausas entre falas e tempos fixos', { words: pl(t.words, 'palavra', 'palavras'), wpm: Math.round(o.wpm) }) },
+    { id: 'chars', label: tr('Tamanho do texto'), seconds: s.chars, note: tr('{chars} de texto corrido', { chars: pl(t.chars, 'caractere', 'caracteres') }) },
+    { id: 'syllables', label: tr('Sílabas'), seconds: s.syllables, note: tr('{syllables} nas falas; o resto pelo número de palavras', { syllables: pl(t.syllables, 'sílaba', 'sílabas') }) },
   ];
   const perPage = MINUTES_PER_PAGE[kind];
   if (perPage && o.pages !== null && o.pages > 0) {
-    raw.push({ id: 'pages', label: 'Páginas', seconds: o.pages * perPage * 60, note: `${pl(o.pages, 'página', 'páginas')} do PDF, cerca de ${perPage} min por página` });
+    raw.push({ id: 'pages', label: tr('Páginas'), seconds: o.pages * perPage * 60, note: tr('{pages} do PDF, cerca de {min} min por página', { pages: pl(o.pages, 'página', 'páginas'), min: perPage }) });
   }
   const coverage = t.speeches ? t.tcSpeeches / t.speeches : 0;
   if (t.tcSpeeches > 0 && coverage >= 0.5) {
@@ -199,7 +200,7 @@ export function estimateDuration(script: Pick<Script, 'kind' | 'units'>, nameOf:
     const measuredRate = t.tcSeconds / t.tcSpeeches;
     const total = t.tcSeconds + measuredRate * (t.speeches - t.tcSpeeches);
     const span = t.tcStart !== null && t.tcEnd !== null && t.tcEnd > t.tcStart ? (t.tcEnd - t.tcStart) / 1000 : 0;
-    raw.push({ id: 'timecode', label: 'Timecodes', seconds: Math.max(total, span), note: `${t.tcSpeeches} de ${pl(t.speeches, 'fala', 'falas')} com timecode` });
+    raw.push({ id: 'timecode', label: tr('Timecodes'), seconds: Math.max(total, span), note: tr('{n} de {speeches} com timecode', { n: t.tcSpeeches, speeches: pl(t.speeches, 'fala', 'falas') }) });
   }
 
   const available = raw.filter((r) => r.id === 'timecode' || w[r.id] !== undefined);

@@ -1,3 +1,4 @@
+import { tCore as tl } from './i18n-core';
 import { Editor, Extension, Node, mergeAttributes } from '@tiptap/core';
 import Document from '@tiptap/extension-document';
 import Text from '@tiptap/extension-text';
@@ -8,7 +9,6 @@ import { Fragment, type Node as PMNodeT } from '@tiptap/pm/model';
 import { lis } from './unitsync';
 import { splitBlockAs } from '@tiptap/pm/commands';
 import type { Block, Id, Inline, Unit } from './types';
-import { blockLabelFor } from './labels';
 
 export interface EditorHost {
   /** Tipos de bloco permitidos (vêm do perfil do guião). */
@@ -18,6 +18,14 @@ export interface EditorHost {
   undo: () => void;
   redo: () => void;
   scriptKind: () => string;
+  /** Nome de um tipo de bloco (as definições podem renomeá-lo). */
+  label: (kind: string) => string;
+  /** O timecode está ativo neste tipo de guião (dobragem, vídeo...). */
+  tcOn: () => boolean;
+  /** `00:00:12:05 → 00:00:15:10`, para mostrar ao lado do bloco. */
+  tcText: (tc: NonNullable<Block['tc']>) => string;
+  /** A fala (texto, tempo) tem mais sílabas por segundo do que o limite das definições. */
+  tcFast: (text: string, tc: NonNullable<Block['tc']>) => boolean;
   /**
    * Chamado antes de cada alteração do documento com o estado anterior. O editor grava esse
    * estado como passo de histórico quando a ação muda (escrever -> apagar, Enter, trocar tipo...).
@@ -52,6 +60,14 @@ function nextKind(kind: string, kinds: string[], scriptKind: string): string {
   return kinds.includes(want) ? want : kinds.includes(kind) ? kind : kinds[0];
 }
 
+/** Atributos de HTML que mostram o timecode do bloco (e se a fala é rápida demais). */
+function tcAttrs(host: EditorHost, node: PMNodeT): Record<string, string> {
+  const tc = node.attrs.tc as Block['tc'];
+  if (!tc || !host.tcOn()) return {};
+  const text = node.textBetween(0, node.content.size, ' ', (n) => host.nameOf(n.attrs.id) ?? '');
+  return { 'data-tc': host.tcText(tc), ...(host.tcFast(text, tc) ? { 'data-fast': '' } : {}) };
+}
+
 /** Um bloco do guião: o tipo (ação, diálogo...) é um atributo, as regras vêm do perfil. */
 function makeBlock(host: EditorHost) {
   return Node.create({
@@ -72,7 +88,8 @@ function makeBlock(host: EditorHost) {
         mergeAttributes(HTMLAttributes, {
           'data-block': '',
           'data-kind': node.attrs.kind,
-          'data-label': blockLabelFor(host.scriptKind(), node.attrs.kind),
+          'data-label': host.label(node.attrs.kind),
+          ...tcAttrs(host, node),
         }),
         0,
       ];
@@ -375,7 +392,7 @@ function makeMention(host: EditorHost) {
         dom.contentEditable = 'false';
         const id = node.attrs.id as Id;
         const paint = () => {
-          dom.textContent = host.nameOf(id) ?? 'em falta';
+          dom.textContent = host.nameOf(id) ?? tl('em falta');
           dom.classList.toggle('missing', host.isMissing(id));
           dom.classList.toggle('loc', host.kindOf(id) === 'location');
           dom.title = host.kindOf(id) === 'location' ? 'Abrir local' : 'Abrir ficha';
@@ -437,7 +454,7 @@ function makeSuggestion(host: EditorHost) {
               if (!items.length) {
                 const empty = document.createElement('div');
                 empty.className = 'sug-empty';
-                empty.textContent = 'Escreve um nome para criar uma personagem ou um local';
+                empty.textContent = tl('Escreve um nome para criar uma personagem ou um local');
                 el.append(empty);
               }
               items.forEach((it, i) => {
@@ -553,7 +570,7 @@ export function insertScene(editor: Editor, host: EditorHost): boolean {
     });
     const kinds = host.kinds();
     const kind = kinds.includes('heading') ? 'heading' : kinds[0];
-    const title = state.schema.nodes.sceneTitle.create({ uid: null }, state.schema.text(`${host.unitLabel()} ${scenes + 1}`));
+    const title = state.schema.nodes.sceneTitle.create({ uid: null }, state.schema.text(`${tl(host.unitLabel())} ${scenes + 1}`));
     const block = state.schema.nodes.scriptBlock.create({ kind, bid: null });
     tr.insert(end, [title, block]);
     tr.setSelection(TextSelection.create(tr.doc, end + title.nodeSize + 1));

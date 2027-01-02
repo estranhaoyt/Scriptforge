@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import { host } from '../lib/host.svelte';
 
   const KEY = 'sf_name';
@@ -25,13 +26,13 @@
 
 <main class="launcher">
   <form class="launch-card" onsubmit={submit}>
-    <h1>Entrar no projeto</h1>
-    <p class="muted">Alguém partilhou um projeto do ScriptForge contigo. Escolhe o nome com que aparecerás aos outros.</p>
+    <h1>{t('Entrar no projeto')}</h1>
+    <p class="muted">{t('Alguém partilhou um projeto do ScriptForge contigo. Escolhe o nome com que aparecerás aos outros.')}</p>
     <label class="stack">
-      <span class="muted">O teu nome</span>
-      <input bind:this={input} bind:value={name} maxlength="32" placeholder="Por exemplo, Rui" autocomplete="nickname" />
+      <span class="muted">{t('O teu nome')}</span>
+      <input bind:this={input} bind:value={name} maxlength="32" placeholder={t('Por exemplo, Rui')} autocomplete="nickname" />
     </label>
     {#if host.error}<p class="import-warn" role="alert">{host.error}</p>{/if}
-    <button class="btn primary" type="submit" disabled={host.busy}>{host.busy ? 'A entrar…' : 'Entrar'}</button>
+    <button class="btn primary" type="submit" disabled={host.busy}>{host.busy ? t('A entrar…') : t('Entrar')}</button>
   </form>
 </main>

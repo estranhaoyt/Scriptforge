@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import { project } from '../lib/project.svelte';
   import { nav } from '../lib/nav.svelte';
   import type { Backlink, Id, MindMap } from '../lib/types';
@@ -62,20 +63,20 @@
 </script>
 
 <div class="appears">
-  <h3>Aparece em</h3>
+  <h3>{t('Aparece em')}</h3>
   {#if scenes.length || maps.length || decks.length}
     <div class="tags">
       {#each scenes as a}
         <button class="chip" onclick={() => nav.openScene(a.script.id, a.unit.id)}>{a.script.script.name} › {a.unit.title}</button>
       {/each}
       {#each decks as d}
-        <button class="chip map" onclick={() => nav.openEntity(d.id, 'presentation')}>Apresentação › {d.name}</button>
+        <button class="chip map" onclick={() => nav.openEntity(d.id, 'presentation')}>{t('Apresentação')} › {d.name}</button>
       {/each}
       {#each maps as m}
-        <button class="chip map" onclick={() => nav.openMap(m.id, m.node)}>Mapa mental › {m.name}</button>
+        <button class="chip map" onclick={() => nav.openMap(m.id, m.node)}>{t('Mapa mental')} › {m.name}</button>
       {/each}
     </div>
   {:else}
-    <p class="muted">Ainda não é usada em nenhum guião, mapa mental nem apresentação.</p>
+    <p class="muted">{t('Ainda não é usada em nenhum guião, mapa mental nem apresentação.')}</p>
   {/if}
 </div>

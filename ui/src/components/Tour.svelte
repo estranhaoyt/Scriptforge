@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import { onMount } from 'svelte';
   import { tour, steps } from '../lib/tour.svelte';
 
@@ -93,27 +94,27 @@
     <div class="tour-dim" style:pointer-events={step.center ? 'auto' : 'none'}></div>
   {/if}
 
-  <div class="tour-card" bind:this={cardEl} role="dialog" aria-label="Tutorial" style="left:{pos.left}px;top:{pos.top}px;width:{CARD_W}px">
+  <div class="tour-card" bind:this={cardEl} role="dialog" aria-label={t('Tutorial')} style="left:{pos.left}px;top:{pos.top}px;width:{CARD_W}px">
     <div class="tour-top">
-      <span class="tour-count">Passo {tour.index + 1} de {steps.length}</span>
-      <button class="tour-skip" onclick={() => tour.finish()}>Sair do tutorial</button>
+      <span class="tour-count">{t('Passo {n} de {total}', { n: tour.index + 1, total: steps.length })}</span>
+      <button class="tour-skip" onclick={() => tour.finish()}>{t('Sair do tutorial')}</button>
     </div>
-    <h3 class="tour-title">{step.title}</h3>
-    <p>{step.body}</p>
+    <h3 class="tour-title">{t(step.title)}</h3>
+    <p>{t(step.body)}</p>
     {#if interactive}
-      <p class="tour-hint" class:ok={done}>{done ? '✓ Feito' : step.hint}</p>
+      <p class="tour-hint" class:ok={done}>{done ? t('✓ Feito') : t(step.hint ?? '')}</p>
     {/if}
     <div class="tour-actions">
       <div class="dots" aria-hidden="true">
         {#each steps as _, i}<span class:on={i === tour.index}></span>{/each}
       </div>
       <div class="row">
-        {#if tour.index > 0}<button class="btn small" onclick={() => tour.prev()}>Anterior</button>{/if}
+        {#if tour.index > 0}<button class="btn small" onclick={() => tour.prev()}>{t('Anterior')}</button>{/if}
         {#if tour.index === steps.length - 1}
-          <button class="btn primary small" onclick={() => tour.finish()}>Concluir</button>
+          <button class="btn primary small" onclick={() => tour.finish()}>{t('Concluir')}</button>
         {:else}
           <button class="btn small" class:primary={!interactive || done} onclick={() => tour.next()}>
-            {tour.index === 0 ? 'Começar' : interactive && !done ? 'Saltar passo' : 'Seguinte'}
+            {tour.index === 0 ? t('Começar') : interactive && !done ? t('Saltar passo') : t('Seguinte')}
           </button>
         {/if}
       </div>

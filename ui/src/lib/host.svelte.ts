@@ -1,9 +1,12 @@
+import { tCore as tr } from './i18n-core';
 import { actorKey, call, joinSession } from './backend';
 import { collab } from './collab.svelte';
 import { project } from './project.svelte';
 import { nav } from './nav.svelte';
 import { tour } from './tour.svelte';
 import type { Settings } from './settings';
+import { setUiLanguage } from './i18n.svelte';
+import type { ScriptKind } from './types';
 
 export interface ProjectInfo {
   name: string;
@@ -17,6 +20,8 @@ export interface AppState {
   projects: ProjectInfo[];
   /** Definições da aplicação (o Rust é a fonte de verdade). */
   settings?: Settings;
+  /** Perfis de todos os tipos de guião (tipos de bloco), mesmo sem projeto aberto. */
+  profiles?: { kind: ScriptKind; unit_label: string; block_kinds: string[] }[];
   /** Esta janela é de um convidado: não vê caminhos nem a lista de projetos do dono. */
   guest?: boolean;
   /** Onde o servidor de rede escuta, se houver (dev-server ou partilha ativa). */
@@ -40,9 +45,10 @@ class HostState {
     try {
       const r = await call<AppState>(request);
       this.denied = r.code === 'unauthorized';
-      if (this.denied && collab.guest) collab.end(r.error ?? 'A partilha terminou.');
-      this.error = r.ok ? null : (r.error ?? 'erro desconhecido');
+      if (this.denied && collab.guest) collab.end(r.error ?? tr('A partilha terminou.'));
+      this.error = r.ok ? null : (r.error ?? tr('erro desconhecido'));
       if (r.ok && r.data) this.app = r.data as AppState;
+      if (r.ok && r.data) setUiLanguage(this.app?.settings?.ui_language);
       if (this.app?.net) collab.net = this.app.net;
       return r.ok;
     } catch (e) {
@@ -51,6 +57,14 @@ class HostState {
     } finally {
       this.busy = false;
     }
+  }
+
+  /** Grava as definições. Devolve a mensagem de erro (em português) ou `null` se correu bem. */
+  async saveSettings(s: Settings): Promise<string | null> {
+    const ok = await this.run({ op: 'settings_set', settings: s });
+    const err = ok ? null : this.error;
+    this.error = null; // o erro é mostrado no próprio ecrã de definições
+    return err;
   }
 
   /** Arranque: vê se já há projeto aberto (o último é reaberto pelo servidor). */
@@ -75,7 +89,7 @@ class HostState {
     try {
       const r = await joinSession(this.joinToken, name);
       if (!r.ok) {
-        this.error = r.error ?? 'Não consegui entrar neste projeto.';
+        this.error = r.error ?? tr('Não consegui entrar neste projeto.');
         return false;
       }
       this.error = null;
@@ -101,7 +115,7 @@ class HostState {
     project.reset();
     this.app = null;
     this.error = null;
-    collab.end('Saíste do projeto partilhado. Para voltar a entrar, usa a ligação de convite.');
+    collab.end(tr('Saíste do projeto partilhado. Para voltar a entrar, usa a ligação de convite.'));
   }
 
   private async enter(request: Record<string, unknown>) {
@@ -131,11 +145,11 @@ class HostState {
     if (window.__TAURI_INTERNALS__) {
       try {
         const r = await window.__TAURI_INTERNALS__.invoke('plugin:dialog|open', {
-          options: { directory: true, multiple: false, title: 'Abrir pasta de um projeto' },
+          options: { directory: true, multiple: false, title: tr('Abrir pasta de um projeto') },
         });
         return typeof r === 'string' ? r : null;
       } catch (e) {
-        this.error = `Não consegui abrir o seletor de pastas (${e instanceof Error ? e.message : String(e)}). Escreve o caminho.`;
+        this.error = tr('Não consegui abrir o seletor de pastas ({err}). Escreve o caminho.', { err: e instanceof Error ? e.message : String(e) });
         return undefined;
       }
     }

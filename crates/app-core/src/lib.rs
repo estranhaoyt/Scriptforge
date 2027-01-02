@@ -6,6 +6,7 @@ pub mod collab;
 mod host;
 mod import;
 pub mod settings;
+pub mod updates;
 pub use collab::{Actor, Presence, Role};
 pub use host::Host;
 pub use import::{ImportOptions, ImportSource};
@@ -44,6 +45,10 @@ pub enum Request {
         id: Id,
     },
     ExportPdf {
+        script: Id,
+    },
+    /// Final Draft (.fdx): devolve o XML como texto.
+    ExportFdx {
         script: Id,
     },
     /// Páginas de texto que o PDF terá (mesmo motor de paginação da exportação).
@@ -142,6 +147,21 @@ pub struct ProfileDto {
     pub block_kinds: &'static [&'static str],
 }
 
+/// Os perfis de todos os tipos de guião (nomes da unidade e tipos de bloco).
+pub fn profiles() -> Vec<ProfileDto> {
+    ScriptKind::ALL
+        .iter()
+        .map(|k| {
+            let pr = k.profile();
+            ProfileDto {
+                kind: *k,
+                unit_label: pr.unit_label,
+                block_kinds: pr.block_kinds,
+            }
+        })
+        .collect()
+}
+
 #[derive(Serialize)]
 pub struct ViewDto<'a> {
     /// Cresce a cada pedido. A interface descarta snapshots mais antigos que o que já tem,
@@ -173,6 +193,8 @@ pub struct Session<R: ProjectRepository> {
     collab: collab::Collab,
     /// Eventos do `Store` ainda por registar. O `Store` empurra-os; a `Session` esvazia a fila depois de cada pedido.
     pending: Arc<Mutex<Vec<store::Event>>>,
+    /// Opções de exportação para PDF (vêm das definições; a `Host` atualiza-as).
+    pdf: pdf_export::PdfOptions,
 }
 
 /// Erro de permissão: a interface distingue-o de um erro normal.
@@ -180,6 +202,10 @@ const READ_ONLY: &str = "Tens acesso só de leitura neste projeto.";
 const OWNER_ONLY: &str = "Só quem tem o projeto aberto pode fazer isto.";
 
 impl<R: ProjectRepository> Session<R> {
+    pub fn set_pdf_options(&mut self, options: pdf_export::PdfOptions) {
+        self.pdf = options;
+    }
+
     pub fn new(mut store: Store<R>) -> Self {
         let pending = Arc::new(Mutex::new(Vec::new()));
         let sink = pending.clone();
@@ -193,6 +219,7 @@ impl<R: ProjectRepository> Session<R> {
             seq: 0,
             collab: collab::Collab::default(),
             pending,
+            pdf: pdf_export::PdfOptions::default(),
         }
     }
 
@@ -345,17 +372,7 @@ impl<R: ProjectRepository> Session<R> {
         let p = self.store.project();
         let dto = ViewDto {
             seq: self.seq,
-            profiles: ScriptKind::ALL
-                .iter()
-                .map(|k| {
-                    let pr = k.profile();
-                    ProfileDto {
-                        kind: *k,
-                        unit_label: pr.unit_label,
-                        block_kinds: pr.block_kinds,
-                    }
-                })
-                .collect(),
+            profiles: profiles(),
             ev: self.collab.ev(),
             name: p.name(),
             can_undo: self.store.can_undo_by(actor.id),
@@ -450,14 +467,21 @@ impl<R: ProjectRepository> Session<R> {
                     .map_err(s)?;
                 Ok(Some(json!({ "media": id, "hash": hash, "reused": false })))
             }
-            Request::ExportPdf { script } => pdf_export::export(self.store.project(), script)
-                .map(|bytes| Some(json!({ "data_b64": STANDARD.encode(bytes) })))
-                .map_err(|e| e.to_string()),
-            Request::PageCount { script } => pdf_export::count_pages(self.store.project(), script)
-                .map(|pages| Some(json!({ "pages": pages })))
-                .map_err(|e| e.to_string()),
+            Request::ExportPdf { script } => {
+                pdf_export::export_with(self.store.project(), script, &self.pdf)
+                    .map(|bytes| Some(json!({ "data_b64": STANDARD.encode(bytes) })))
+                    .map_err(|e| e.to_string())
+            }
+            Request::PageCount { script } => {
+                pdf_export::count_pages_with(self.store.project(), script, &self.pdf)
+                    .map(|pages| Some(json!({ "pages": pages })))
+                    .map_err(|e| e.to_string())
+            }
             Request::ImportPreview { source } => self.import_preview(source),
             Request::ImportApply { source, options } => self.import_apply(source, options),
+            Request::ExportFdx { script } => fdx::export(self.store.project(), script)
+                .map(|t| Some(json!({ "text": t })))
+                .map_err(|e| e.to_string()),
             Request::ExportFountain { script } => fountain::export(self.store.project(), script)
                 .map(|t| Some(json!({ "text": t })))
                 .map_err(|e| e.to_string()),

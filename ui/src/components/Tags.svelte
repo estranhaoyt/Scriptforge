@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
+  const tn_remove = (tag: string) => t('Tirar a etiqueta {tag}', { tag });
   import { project } from '../lib/project.svelte';
   import type { Id } from '../lib/types';
 
@@ -26,19 +28,19 @@
 </script>
 
 <div class="tag-editor">
-  <span class="tag-label">Etiquetas</span>
+  <span class="tag-label">{t('Etiquetas')}</span>
   <div class="tag-list">
-    {#each tags as t (t)}
+    {#each tags as tag (tag)}
       <span class="tag">
-        {t}
-        <button type="button" aria-label={`Tirar a etiqueta ${t}`} onclick={() => save(tags.filter((x) => x !== t))}>×</button>
+        {tag}
+        <button type="button" aria-label={tn_remove(tag)} onclick={() => save(tags.filter((x) => x !== tag))}>×</button>
       </span>
     {/each}
     <input
       class="tag-input"
       list={`tag-suggestions-${id}`}
-      placeholder={tags.length ? 'Mais…' : 'Adicionar etiqueta (ex.: Ato 1, flashback)'}
-      aria-label="Adicionar etiqueta"
+      placeholder={tags.length ? t('Mais…') : t('Adicionar etiqueta (ex.: Ato 1, flashback)')}
+      aria-label={t('Adicionar etiqueta')}
       bind:value={draft}
       onkeydown={key}
       onblur={add}

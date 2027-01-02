@@ -69,6 +69,8 @@ pub enum ImportError {
     Empty,
     #[error("não é um projeto Starc válido: {0}")]
     NotStarc(String),
+    #[error("não é um ficheiro Final Draft (.fdx) válido: {0}")]
+    NotFdx(String),
     #[error("o ficheiro não é texto UTF-8 legível")]
     NotText,
     #[error("erro ao ler o ficheiro: {0}")]

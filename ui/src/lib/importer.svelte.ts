@@ -1,3 +1,4 @@
+import { tCore as tr } from './i18n-core';
 import { project } from './project.svelte';
 import { nav } from './nav.svelte';
 import type { Id, ScriptKind } from './types';
@@ -11,7 +12,7 @@ export interface ScriptPreview {
   words: number;
 }
 export interface Preview {
-  format: 'starc' | 'fountain' | 'text';
+  format: 'starc' | 'fountain' | 'fdx' | 'text';
   scripts: ScriptPreview[];
   characters: number;
   locations: number;
@@ -33,7 +34,7 @@ export interface Summary {
 function toBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
-    r.onerror = () => reject(r.error ?? new Error('não consegui ler o ficheiro'));
+    r.onerror = () => reject(r.error ?? new Error(tr('não consegui ler o ficheiro')));
     r.onload = () => resolve(String(r.result).split(',')[1] ?? '');
     r.readAsDataURL(file);
   });
@@ -91,7 +92,7 @@ class Importer {
       this.data = await toBase64(file);
       const r = await project.send<Preview>({ op: 'import_preview', source: this.source() });
       if (!r.ok || !r.data) {
-        this.error = r.error ?? 'não consegui ler este ficheiro';
+        this.error = r.error ?? tr('não consegui ler este ficheiro');
         return;
       }
       this.preview = r.data;
@@ -133,7 +134,7 @@ class Importer {
         },
       });
       if (!r.ok || !r.data) {
-        this.error = r.error ?? 'a importação falhou';
+        this.error = r.error ?? tr('a importação falhou');
         return;
       }
       this.summary = r.data;

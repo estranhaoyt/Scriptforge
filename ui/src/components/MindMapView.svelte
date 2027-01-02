@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { translated } from '../lib/labels';
+  import { t } from '../lib/i18n.svelte';
   import { tick, untrack } from 'svelte';
   import { project, newId } from '../lib/project.svelte';
   import { nav } from '../lib/nav.svelte';
@@ -7,7 +9,7 @@
 
   const W = 176;
   const H = 64;
-  const kindLabel: Record<string, string> = { character: 'Personagem', location: 'Local', note: 'Nota', script: 'Guião', mind_map: 'Mapa' };
+  const kindLabel = translated({ character: 'Personagem', location: 'Local', note: 'Nota', script: 'Guião', mind_map: 'Mapa' });
 
   // ---- mapa atual ----
   const current = $derived(nav.mapId ? project.byId.get(nav.mapId) : undefined);
@@ -117,8 +119,8 @@
       x,
       y,
       kind: missing ? 'missing' : k,
-      title: project.nameOf(id) ?? 'em falta',
-      sub: missing ? 'em falta' : (kindLabel[k] ?? k),
+      title: project.nameOf(id) ?? t('em falta'),
+      sub: missing ? t('em falta') : (kindLabel[k] ?? k),
       hash,
       entity: id,
     };
@@ -485,7 +487,7 @@
     await commitText();
     const entity = newId();
     const r = await project.dispatch({ cmd: 'promote_node', map: mapId, node: selNode.id, entity, to });
-    if (r.ok) project.notify(`Agora é ${to === 'character' ? 'uma personagem' : to === 'location' ? 'um local' : 'uma nota'} do projeto, disponível em todos os separadores`, true);
+    if (r.ok) project.notify(to === 'character' ? t('Agora é uma personagem do projeto, disponível em todos os separadores') : to === 'location' ? t('Agora é um local do projeto, disponível em todos os separadores') : t('Agora é uma nota do projeto, disponível em todos os separadores'), true);
   }
 
   // ---- lista de mapas e paleta ----
@@ -506,8 +508,8 @@
   async function createMap() {
     const id = newId();
     const taken = new Set(project.maps.map((m) => (m.entity as MindMap).name));
-    let n = 'Novo mapa';
-    for (let i = 2; taken.has(n); i++) n = `Novo mapa ${i}`;
+    let n = t('Novo mapa');
+    for (let i = 2; taken.has(n); i++) n = t('Novo mapa {n}', { n: i });
     if ((await project.dispatch({ cmd: 'create_mind_map', id, name: n })).ok) nav.mapId = id;
   }
   async function renameMap() {
@@ -521,7 +523,7 @@
     const label = map.name;
     if ((await project.dispatch({ cmd: 'delete', id: nav.mapId })).ok) {
       nav.mapId = null;
-      project.notify(`Mapa “${label}” foi para o lixo`, true);
+      project.notify(t('Mapa “{label}” foi para o lixo', { label }), true);
     }
   }
 </script>
@@ -531,8 +533,8 @@
 <div class="two-col mm">
   <aside class="list-col">
     <div class="list-head">
-      <strong>Mapas</strong>
-      <button class="btn primary" onclick={createMap}>Novo</button>
+      <strong>{t('Mapas')}</strong>
+      <button class="btn primary" onclick={createMap}>{t('Novo')}</button>
     </div>
     <ul class="entity-list maps">
       {#each project.maps as m (m.id)}
@@ -543,24 +545,24 @@
           </button>
         </li>
       {:else}
-        <li class="muted pad">Ainda não há mapas.</li>
+        <li class="muted pad">{t('Ainda não há mapas.')}</li>
       {/each}
     </ul>
     {#if map}
       <div class="palette">
-        <h3>Pôr no mapa</h3>
-        <input type="search" placeholder="Procurar personagens, locais, notas" bind:value={search} />
+        <h3>{t('Pôr no mapa')}</h3>
+        <input type="search" placeholder={t('Procurar personagens, locais, notas')} bind:value={search} />
         <ul>
           {#each pool as e (e.id)}
             <li>
-              <button class="pal-item {e.kind}" class:used={onMap.has(e.id)} onclick={() => addEntity(e.id)} title={onMap.has(e.id) ? 'Já está no mapa: mostrar' : 'Adicionar ao mapa'}>
+              <button class="pal-item {e.kind}" class:used={onMap.has(e.id)} onclick={() => addEntity(e.id)} title={onMap.has(e.id) ? t('Já está no mapa: mostrar') : t('Adicionar ao mapa')}>
                 <span class="dot"></span>
                 <span class="t">{e.name}</span>
                 <span class="muted small-note">{onMap.has(e.id) ? 'no mapa' : kindLabel[e.kind]}</span>
               </button>
             </li>
           {:else}
-            <li class="muted pad">Nada para mostrar. Cria personagens, locais ou notas nos outros separadores: aparecem aqui sozinhos.</li>
+            <li class="muted pad">{t('Nada para mostrar. Cria personagens, locais ou notas nos outros separadores: aparecem aqui sozinhos.')}</li>
           {/each}
         </ul>
       </div>
@@ -570,12 +572,12 @@
   <section class="mm-main">
     {#if map && mapId}
       <header class="mm-bar">
-        <input class="name-input small" bind:value={mapName} onblur={renameMap} onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} aria-label="Nome do mapa" />
+        <input class="name-input small" bind:value={mapName} onblur={renameMap} onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} aria-label={t('Nome do mapa')} />
         <div class="row">
-          <button class="btn" onclick={() => addFree(centerWorld().x, centerWorld().y)}>+ Ideia</button>
-          <button class="btn" onclick={addGroup}>+ Grupo</button>
-          <button class="btn" onclick={fit}>Enquadrar</button>
-          <button class="btn danger-ghost" onclick={trashMap}>Mover para o lixo</button>
+          <button class="btn" onclick={() => addFree(centerWorld().x, centerWorld().y)}>{t('+ Ideia')}</button>
+          <button class="btn" onclick={addGroup}>{t('+ Grupo')}</button>
+          <button class="btn" onclick={fit}>{t('Enquadrar')}</button>
+          <button class="btn danger-ghost" onclick={trashMap}>{t('Mover para o lixo')}</button>
         </div>
       </header>
       <div class="mm-canvas" bind:this={box} bind:clientWidth={size.w} bind:clientHeight={size.h}>
@@ -584,7 +586,7 @@
           bind:this={svg}
           tabindex="0"
           role="application"
-          aria-label="Mapa mental"
+          aria-label={t('Mapa mental')}
           onpointerdowncapture={trackDown}
           onpointerdown={bgDown}
           onpointermove={move}
@@ -604,9 +606,9 @@
               <g class="mm-group" class:sel={on} transform={`translate(${gr.x} ${gr.y})`}>
                 <rect class="body" width={gr.w} height={gr.h} rx="16" />
                 <rect class="head" width={gr.w} height="30" rx="16" role="presentation" onpointerdown={(e) => groupDown(e, gr.g)} />
-                <text class="gname" x="14" y="20" pointer-events="none">{clip(gr.g.name || 'Grupo', Math.max(6, Math.floor(gr.w / 8)))}</text>
+                <text class="gname" x="14" y="20" pointer-events="none">{clip(gr.g.name || t('Grupo'), Math.max(6, Math.floor(gr.w / 8)))}</text>
                 <rect class="grip" x={gr.w - 18} y={gr.h - 18} width={coarse ? 28 : 18} height={coarse ? 28 : 18} transform={coarse ? 'translate(-10 -10)' : ''} rx="5" role="presentation" onpointerdown={(e) => resizeDown(e, gr.g)}>
-                  <title>Arrasta para mudar o tamanho</title>
+                  <title>{t('Arrasta para mudar o tamanho')}</title>
                 </rect>
               </g>
             {/each}
@@ -648,7 +650,7 @@
                   <text class="sub" x="68" y="47">{s.sub}</text>
                 {/if}
                 <circle class="handle" cx={W} cy={H / 2} r={coarse ? 15 : 8} onpointerdown={(e) => handleDown(e, s)} role="presentation">
-                  <title>Arrasta até outro nó para ligar</title>
+                  <title>{t('Arrasta até outro nó para ligar')}</title>
                 </circle>
               </g>
             {/each}
@@ -662,54 +664,54 @@
 
         {#if !map.nodes.length}
           <div class="mm-empty">
-            <strong>Mapa vazio</strong>
-            <p class="muted">Escolhe à esquerda uma personagem, local ou nota para pôr aqui, ou faz duplo clique no fundo para criar uma ideia.</p>
+            <strong>{t('Mapa vazio')}</strong>
+            <p class="muted">{t('Escolhe à esquerda uma personagem, local ou nota para pôr aqui, ou faz duplo clique no fundo para criar uma ideia.')}</p>
           </div>
         {/if}
 
         <div class="mm-inspector" aria-live="polite">
           {#if selNode}
             {#if selNode.target.type === 'free'}
-              <h4>Ideia livre</h4>
-              <textarea bind:this={textInput} rows="3" bind:value={nodeText} onblur={commitText} aria-label="Texto da ideia"></textarea>
-              <p class="muted">Promove-a para ficar disponível em todo o projeto:</p>
+              <h4>{t('Ideia livre')}</h4>
+              <textarea bind:this={textInput} rows="3" bind:value={nodeText} onblur={commitText} aria-label={t('Texto da ideia')}></textarea>
+              <p class="muted">{t('Promove-a para ficar disponível em todo o projeto:')}</p>
               <div class="row wrap">
-                <button class="btn small" onclick={() => promote('character')}>Personagem</button>
-                <button class="btn small" onclick={() => promote('location')}>Local</button>
-                <button class="btn small" onclick={() => promote('note')}>Nota</button>
+                <button class="btn small" onclick={() => promote('character')}>{t('Personagem')}</button>
+                <button class="btn small" onclick={() => promote('location')}>{t('Local')}</button>
+                <button class="btn small" onclick={() => promote('note')}>{t('Nota')}</button>
               </div>
             {:else}
               {@const s = byNode.get(selNode.id)}
               <h4>{s?.sub}</h4>
               <p class="insp-title">{s?.title}</p>
               {#if s && s.kind !== 'missing' && s.entity}
-                <button class="btn small" onclick={() => nav.openEntity(s.entity!, s.kind)}>Abrir ficha</button>
-                <p class="muted">O nome e as imagens vêm da ficha: se os mudares lá, mudam aqui.</p>
+                <button class="btn small" onclick={() => nav.openEntity(s.entity!, s.kind)}>{t('Abrir ficha')}</button>
+                <p class="muted">{t('O nome e as imagens vêm da ficha: se os mudares lá, mudam aqui.')}</p>
               {:else}
-                <p class="muted">Esta entidade está no lixo. Restaura-a no separador Lixo.</p>
+                <p class="muted">{t('Esta entidade está no lixo. Restaura-a no separador Lixo.')}</p>
               {/if}
             {/if}
-            <button class="btn small danger-ghost" onclick={removeSelected}>Tirar do mapa</button>
+            <button class="btn small danger-ghost" onclick={removeSelected}>{t('Tirar do mapa')}</button>
           {:else if selGroup}
-            <h4>Grupo</h4>
-            <input bind:this={groupInput} bind:value={groupName} placeholder="Nome do grupo" onblur={commitGroupName} onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} aria-label="Nome do grupo" />
-            <p class="muted">Arrasta a barra de cima para mover o grupo com os nós que tem dentro. O canto de baixo muda o tamanho.</p>
-            <button class="btn small danger-ghost" onclick={removeSelected}>Tirar o grupo (os nós ficam)</button>
+            <h4>{t('Grupo')}</h4>
+            <input bind:this={groupInput} bind:value={groupName} placeholder={t('Nome do grupo')} onblur={commitGroupName} onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} aria-label={t('Nome do grupo')} />
+            <p class="muted">{t('Arrasta a barra de cima para mover o grupo com os nós que tem dentro. O canto de baixo muda o tamanho.')}</p>
+            <button class="btn small danger-ghost" onclick={removeSelected}>{t('Tirar o grupo (os nós ficam)')}</button>
           {:else if selEdge}
-            <h4>Ligação</h4>
-            <label class="check"><input type="checkbox" checked={selEdge.directed} onchange={(e) => toggleArrow(e.currentTarget.checked)} /> Com seta</label>
-            <input bind:value={edgeLabel} placeholder="Legenda (opcional)" onblur={commitLabel} onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} aria-label="Legenda da ligação" />
-            <button class="btn small danger-ghost" onclick={removeSelected}>Remover ligação</button>
+            <h4>{t('Ligação')}</h4>
+            <label class="check"><input type="checkbox" checked={selEdge.directed} onchange={(e) => toggleArrow(e.currentTarget.checked)} /> {t('Com seta')}</label>
+            <input bind:value={edgeLabel} placeholder={t('Legenda (opcional)')} onblur={commitLabel} onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} aria-label={t('Legenda da ligação')} />
+            <button class="btn small danger-ghost" onclick={removeSelected}>{t('Remover ligação')}</button>
           {:else}
-            <p class="muted">Arrasta um nó para o mover. Arrasta o círculo à direita de um nó até outro para os ligar. Duplo clique (ou duplo toque) no fundo cria uma ideia; com dois dedos fazes zoom.</p>
+            <p class="muted">{t('Arrasta um nó para o mover. Arrasta o círculo à direita de um nó até outro para os ligar. Duplo clique (ou duplo toque) no fundo cria uma ideia; com dois dedos fazes zoom.')}</p>
           {/if}
         </div>
       </div>
     {:else}
       <div class="empty-state">
-        <h2>Mapa mental</h2>
-        <p class="muted">Liga personagens, locais, notas e ideias soltas. Tudo o que pões aqui é o mesmo que existe nos outros separadores.</p>
-        <button class="btn primary" onclick={createMap}>Novo mapa</button>
+        <h2>{t('Mapa mental')}</h2>
+        <p class="muted">{t('Liga personagens, locais, notas e ideias soltas. Tudo o que pões aqui é o mesmo que existe nos outros separadores.')}</p>
+        <button class="btn primary" onclick={createMap}>{t('Novo mapa')}</button>
       </div>
     {/if}
   </section>

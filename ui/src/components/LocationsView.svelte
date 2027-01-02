@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import { tick } from 'svelte';
   import { project, newId } from '../lib/project.svelte';
   import { nav } from '../lib/nav.svelte';
@@ -36,8 +37,8 @@
   async function create() {
     const id = newId();
     const taken = new Set(project.locations.map((l) => (l.entity as Location).name));
-    let n = 'Novo local';
-    for (let i = 2; taken.has(n); i++) n = `Novo local ${i}`;
+    let n = t('Novo local');
+    for (let i = 2; taken.has(n); i++) n = t('Novo local {n}', { n: i });
     if ((await project.dispatch({ cmd: 'create_location', id, name: n })).ok) {
       nav.locationId = id;
       await tick();
@@ -59,7 +60,7 @@
     const label = loc.name;
     if ((await project.dispatch({ cmd: 'delete', id: nav.locationId })).ok) {
       nav.locationId = null;
-      project.notify(`“${label}” foi para o lixo.`, true);
+      project.notify(t('“{label}” foi para o lixo.', { label }), true);
     }
   }
 </script>
@@ -67,8 +68,8 @@
 <div class="two-col">
   <aside class="list-col">
     <div class="list-head">
-      <input type="search" placeholder="Procurar locais" bind:value={search} />
-      <button class="btn primary" onclick={create}>Novo</button>
+      <input type="search" placeholder={t('Procurar locais')} bind:value={search} />
+      <button class="btn primary" onclick={create}>{t('Novo')}</button>
     </div>
     <TagFilter kinds={['location']} bind:selected={tagSel} />
     <ul class="entity-list">
@@ -85,7 +86,7 @@
           </button>
         </li>
       {:else}
-        <li class="muted pad">{search || tagSel.length ? 'Nenhum local encontrado.' : 'Ainda não há locais. Cria o primeiro ou escreve @nome no guião.'}</li>
+        <li class="muted pad">{search || tagSel.length ? t('Nenhum local encontrado.') : t('Ainda não há locais. Cria o primeiro ou escreve @nome no guião.')}</li>
       {/each}
     </ul>
   </aside>
@@ -93,13 +94,13 @@
   <section class="sheet">
     {#if loc}
       <header class="sheet-head">
-        <input class="name-input" bind:this={nameInput} bind:value={name} onblur={commitName} onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} aria-label="Nome" />
-        <button class="btn danger-ghost" onclick={trash}>Mover para o lixo</button>
+        <input class="name-input" bind:this={nameInput} bind:value={name} onblur={commitName} onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} aria-label={t('Nome')} />
+        <button class="btn danger-ghost" onclick={trash}>{t('Mover para o lixo')}</button>
       </header>
       <div class="fields one">
         <label>
-          Descrição
-          <textarea rows="5" bind:value={description} onblur={commitDesc} placeholder="Como é? Luz, sons, ambiente, o que acontece aqui."></textarea>
+          {t('Descrição')}
+          <textarea rows="5" bind:value={description} onblur={commitDesc} placeholder={t('Como é? Luz, sons, ambiente, o que acontece aqui.')}></textarea>
         </label>
       </div>
       <Tags id={nav.locationId!} />
@@ -107,9 +108,9 @@
       <Gallery owner={nav.locationId!} gallery={loc.gallery} sections={['references']} />
     {:else}
       <div class="empty-state">
-        <h2>Locais</h2>
-        <p class="muted">Cria um local para o ligares ao guião e ao mapa mental, com referências visuais.</p>
-        <button class="btn primary" onclick={create}>Novo local</button>
+        <h2>{t('Locais')}</h2>
+        <p class="muted">{t('Cria um local para o ligares ao guião e ao mapa mental, com referências visuais.')}</p>
+        <button class="btn primary" onclick={create}>{t('Novo local')}</button>
       </div>
     {/if}
   </section>

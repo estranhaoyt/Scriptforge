@@ -1,3 +1,4 @@
+import { tCore as tr } from './i18n-core';
 import { call } from './backend';
 import { collab } from './collab.svelte';
 import type { ApiResponse, Backlink, Character, Command, Delta, Entry, Id, Location, Media, MindMap, Note, Presentation, Profile, Script, Snapshot } from './types';
@@ -85,7 +86,7 @@ class ProjectState {
    */
   ingest(res: ApiResponse) {
     if (res.code === 'unauthorized') {
-      collab.end(res.error ?? 'A sessão terminou.');
+      collab.end(res.error ?? tr(tr('A sessão terminou.')));
       return;
     }
     if (res.collab) collab.ingest(res.collab);
@@ -113,8 +114,8 @@ class ProjectState {
 
   private apply<T>(res: ApiResponse<T>): ApiResponse<T> {
     this.ingest(res);
-    if (res.code === 'unauthorized') this.error = res.error ?? 'A sessão terminou.';
-    else this.error = res.ok ? null : (res.error ?? 'erro desconhecido');
+    if (res.code === 'unauthorized') this.error = res.error ?? tr('A sessão terminou.');
+    else this.error = res.ok ? null : (res.error ?? tr('erro desconhecido'));
     return res;
   }
 

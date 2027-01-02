@@ -17,6 +17,8 @@ export class ScriptDuration {
     $effect(() => {
       const sc = get();
       void project.snap?.seq; // qualquer alteração ao projeto refaz o pedido
+      const pdf = settings.value.pdf; // mudar o papel ou o corpo da letra muda as páginas
+      void [pdf.paper, pdf.font_size, pdf.title_page, pdf.page_numbers];
       if (!sc) {
         this.pages = null;
         return;

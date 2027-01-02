@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import { project } from '../lib/project.svelte';
 
   /** Filtro por etiquetas para as listas. Só mostra as etiquetas que existem nos tipos pedidos. */
@@ -22,7 +23,7 @@
 </script>
 
 {#if tags.length}
-  <div class="tag-filter" role="group" aria-label="Filtrar por etiqueta">
+  <div class="tag-filter" role="group" aria-label={t('Filtrar por etiqueta')}>
     {#each tags as [t, n] (t)}
       <button type="button" class="tag filter" class:on={selected.includes(t)} aria-pressed={selected.includes(t)} onclick={() => toggle(t)}>{t} <small>{n}</small></button>
     {/each}

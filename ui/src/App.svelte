@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, i18n } from './lib/i18n.svelte';
   import { importer } from './lib/importer.svelte';
   import ImportDialog from './components/ImportDialog.svelte';
   import { onMount } from 'svelte';
@@ -20,6 +21,11 @@
   import EndedScreen from './components/EndedScreen.svelte';
   import DeniedScreen from './components/DeniedScreen.svelte';
   import ShareDialog from './components/ShareDialog.svelte';
+  import UpdateDialog from './components/UpdateDialog.svelte';
+  import SettingsDialog from './components/SettingsDialog.svelte';
+  import { settings } from './lib/settings.svelte';
+  import UpdateButton from './components/UpdateButton.svelte';
+  import { updates } from './lib/update.svelte';
   import Peers from './components/Peers.svelte';
   import { collab } from './lib/collab.svelte';
   import { host } from './lib/host.svelte';
@@ -31,6 +37,8 @@
     host.boot().then(() => {
       // o tutorial é de quem instala a app, não de quem entra num projeto partilhado
       if (host.app?.open && !collab.guest && tour.shouldAutoStart()) tour.start();
+      // atualizações: só no desktop e só para o dono; a verificação automática é uma definição
+      if (!collab.guest) void updates.init(host.app?.settings?.auto_check_updates ?? true);
     });
   });
 
@@ -62,6 +70,7 @@
 
 <svelte:window onkeydowncapture={keys} />
 
+{#key i18n.lang}
 {#if collab.ended}
   <EndedScreen />
 {:else if host.joinToken}
@@ -70,52 +79,52 @@
   {#if host.denied}
     <DeniedScreen />
   {:else}
-    <div class="loading">{host.error ?? 'A abrir…'}</div>
+    <div class="loading">{host.error ?? t('A abrir…')}</div>
   {/if}
 {:else if !host.app.open}
   <Launcher />
 {:else if !project.snap}
-  <div class="loading">{project.error ?? 'A abrir o projeto…'}</div>
+  <div class="loading">{project.error ?? t('A abrir o projeto…')}</div>
 {:else}
   <div class="shell">
-    <nav class="rail" aria-label="Separadores">
-      <div class="brand" title="ScriptForge">SF</div>
-      <button class="tab" class:active={nav.tab === 'script'} onclick={() => (nav.tab = 'script')} aria-label="Guião" title="Guião">
+    <nav class="rail" aria-label={t('Separadores')}>
+      <div class="brand" title={t('ScriptForge')}>{t('SF')}</div>
+      <button class="tab" class:active={nav.tab === 'script'} onclick={() => (nav.tab = 'script')} aria-label={t('Guião')} title={t('Guião')}>
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5M9 13h7M9 17h5" /></svg>
-        <span>Guião</span>
+        <span>{t('Guião')}</span>
       </button>
-      <button class="tab" class:active={nav.tab === 'board'} onclick={() => (nav.tab = 'board')} aria-label="Quadro" title="Quadro">
+      <button class="tab" class:active={nav.tab === 'board'} onclick={() => (nav.tab = 'board')} aria-label={t('Quadro')} title={t('Quadro')}>
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></svg>
-        <span>Quadro</span>
+        <span>{t('Quadro')}</span>
       </button>
-      <button class="tab" class:active={nav.tab === 'characters'} onclick={() => (nav.tab = 'characters')} aria-label="Personagens" title="Personagens">
+      <button class="tab" class:active={nav.tab === 'characters'} onclick={() => (nav.tab = 'characters')} aria-label={t('Personagens')} title={t('Personagens')}>
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5" /><path d="M5 20c.8-3.6 3.5-5.5 7-5.5s6.2 1.9 7 5.5" /></svg>
-        <span>Personagens</span>
+        <span>{t('Personagens')}</span>
       </button>
-      <button class="tab" class:active={nav.tab === 'locations'} onclick={() => (nav.tab = 'locations')} aria-label="Locais" title="Locais">
+      <button class="tab" class:active={nav.tab === 'locations'} onclick={() => (nav.tab = 'locations')} aria-label={t('Locais')} title={t('Locais')}>
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z" /><circle cx="12" cy="9.5" r="2.5" /></svg>
-        <span>Locais</span>
+        <span>{t('Locais')}</span>
       </button>
-      <button class="tab" class:active={nav.tab === 'notes'} onclick={() => (nav.tab = 'notes')} aria-label="Notas" title="Notas">
+      <button class="tab" class:active={nav.tab === 'notes'} onclick={() => (nav.tab = 'notes')} aria-label={t('Notas')} title={t('Notas')}>
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14v16H5z" /><path d="M8 9h8M8 13h8M8 17h5" /></svg>
-        <span>Notas</span>
+        <span>{t('Notas')}</span>
       </button>
-      <button class="tab" class:active={nav.tab === 'mindmap'} onclick={() => (nav.tab = 'mindmap')} aria-label="Mapa mental" title="Mapa mental">
+      <button class="tab" class:active={nav.tab === 'mindmap'} onclick={() => (nav.tab = 'mindmap')} aria-label={t('Mapa mental')} title={t('Mapa mental')}>
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.5" /><circle cx="5" cy="6" r="2" /><circle cx="19" cy="7" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="18" r="2" /><path d="M10 10.5 6.5 7.3M14 10.8l3.4-2.5M10.2 13.8 7.3 17.4M14 13.6l2.8 2.9" /></svg>
-        <span>Mapa mental</span>
+        <span>{t('Mapa mental')}</span>
       </button>
-      <button class="tab" class:active={nav.tab === 'presentations'} onclick={() => (nav.tab = 'presentations')} aria-label="Apresentações" title="Apresentações">
+      <button class="tab" class:active={nav.tab === 'presentations'} onclick={() => (nav.tab = 'presentations')} aria-label={t('Apresentações')} title={t('Apresentações')}>
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="2" /><path d="M8 21l4-4 4 4M12 17v4" /></svg>
-        <span>Apresentações</span>
+        <span>{t('Apresentações')}</span>
       </button>
-      <button class="tab" class:active={nav.tab === 'stats'} onclick={() => (nav.tab = 'stats')} aria-label="Estatísticas" title="Estatísticas">
+      <button class="tab" class:active={nav.tab === 'stats'} onclick={() => (nav.tab = 'stats')} aria-label={t('Estatísticas')} title={t('Estatísticas')}>
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V10M12 20V4M19 20v-7" /></svg>
-        <span>Estatísticas</span>
+        <span>{t('Estatísticas')}</span>
       </button>
       <div class="rail-spacer"></div>
-      <button class="tab" class:active={nav.tab === 'trash'} onclick={() => (nav.tab = 'trash')} aria-label="Lixo" title="Lixo">
+      <button class="tab" class:active={nav.tab === 'trash'} onclick={() => (nav.tab = 'trash')} aria-label={t('Lixo')} title={t('Lixo')}>
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" /></svg>
-        <span>Lixo{#if project.trashed.length} ({project.trashed.length}){/if}</span>
+        <span>{t('Lixo')}{#if project.trashed.length} ({project.trashed.length}){/if}</span>
       </button>
     </nav>
 
@@ -123,29 +132,31 @@
       <header class="topbar">
         <div class="row">
           {#if collab.guest}
-            <button class="btn ghost-solid" onclick={() => host.leave()} title="Sair do projeto partilhado">Sair</button>
+            <button class="btn ghost-solid" onclick={() => host.leave()} title={t('Sair do projeto partilhado')}>{t('Sair')}</button>
           {:else}
-            <button class="btn ghost-solid" onclick={() => host.close()} title="Voltar à lista de projetos">← Projetos</button>
+            <button class="btn ghost-solid" onclick={() => host.close()} title={t('Voltar à lista de projetos')}>{t('← Projetos')}</button>
           {/if}
           <strong class="project-name">{project.snap.name}</strong>
         </div>
         <div class="row">
           <Peers onclick={() => (host.sharePanel = true)} />
           {#if !collab.guest}
-            <button class="btn ghost-solid" class:sharing={collab.sharing} onclick={() => (host.sharePanel = true)} title="Escrever em conjunto com outras pessoas">
-              {collab.sharing ? `A partilhar${collab.others_online.length ? ` · ${collab.others_online.length}` : ''}` : 'Partilhar'}
+            <button class="btn ghost-solid" class:sharing={collab.sharing} onclick={() => (host.sharePanel = true)} title={t('Escrever em conjunto com outras pessoas')}>
+              {collab.sharing ? `${t('A partilhar')}${collab.others_online.length ? ` · ${collab.others_online.length}` : ''}` : t('Partilhar')}
             </button>
-            <button class="btn ghost-solid" onclick={() => importer.start()} title="Importar Starc, Fountain ou txt">Importar</button>
-            <button class="btn ghost-solid" onclick={() => tour.start()} title="Rever o tutorial">Tutorial</button>
+            <button class="btn ghost-solid" onclick={() => importer.start()} title={t('Importar Starc, Fountain ou txt')}>{t('Importar')}</button>
+            <button class="btn ghost-solid" onclick={() => tour.start()} title={t('Rever o tutorial')}>{t('Tutorial')}</button>
+            <button class="btn ghost-solid" onclick={() => (settings.open = true)}>{t('Definições')}</button>
+            <UpdateButton />
           {/if}
-          <button class="btn" disabled={!project.snap.can_undo} onclick={() => project.undo()}>Desfazer</button>
-          <button class="btn" disabled={!project.snap.can_redo} onclick={() => project.redo()}>Refazer</button>
+          <button class="btn" disabled={!project.snap.can_undo} onclick={() => project.undo()}>{t('Desfazer')}</button>
+          <button class="btn" disabled={!project.snap.can_redo} onclick={() => project.redo()}>{t('Refazer')}</button>
         </div>
       </header>
       {#if collab.offline}
-        <div class="collab-banner warn" role="status">Sem ligação ao anfitrião. O que escreveres fica aqui e volta a sincronizar quando a ligação voltar.</div>
+        <div class="collab-banner warn" role="status">{t('Sem ligação ao anfitrião. O que escreveres fica aqui e volta a sincronizar quando a ligação voltar.')}</div>
       {:else if collab.guest && !collab.canWrite}
-        <div class="collab-banner" role="status">Estás só a ver este projeto. Não podes editar.</div>
+        <div class="collab-banner" role="status">{t('Estás só a ver este projeto. Não podes editar.')}</div>
       {/if}
       <div class="content">
         {#if nav.tab === 'script'}<ScriptView />
@@ -165,5 +176,8 @@
   {#if importer.open}<ImportDialog />{/if}
   {#if host.sharePanel}<ShareDialog />{/if}
 {/if}
+{#if updates.open}<UpdateDialog />{/if}
+{#if settings.open}<SettingsDialog />{/if}
 <Tour />
 <Toast />
+{/key}

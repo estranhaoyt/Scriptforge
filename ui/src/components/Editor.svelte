@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import { onDestroy, onMount, untrack } from 'svelte';
   import type { Editor } from '@tiptap/core';
   import {
@@ -18,8 +19,10 @@
   import { collab } from '../lib/collab.svelte';
   import { diffUnits, reconcile } from '../lib/unitsync';
   import { nav } from '../lib/nav.svelte';
-  import { blockLabelFor } from '../lib/labels';
-  import type { Id, Unit } from '../lib/types';
+  import { settings } from '../lib/settings.svelte';
+  import { fmtTc, parseTc } from '../lib/timecode';
+  import { countSyllables, syllablesPerSecond } from '../lib/syllables';
+  import type { Id, ScriptKind, Timecode, Unit } from '../lib/types';
 
   let {
     scriptId,
@@ -67,7 +70,59 @@
   let chain: Promise<void> = Promise.resolve();
   let flushSoon = false;
 
+  const ks = $derived(settings.forKind(scriptKind as ScriptKind));
+  const lang = $derived(settings.langFor(scriptKind as ScriptKind));
   const sig = (u: Unit[]) => JSON.stringify(u);
+
+  // ---- tempo da fala (timecode) do bloco onde está o cursor ----
+  let tcNow = $state<Timecode | null>(null);
+  let textNow = $state('');
+  let blockNow = $state<string | null>(null);
+  let startTxt = $state('');
+  let endTxt = $state('');
+  let tcError = $state('');
+  const sps = $derived(tcNow ? syllablesPerSecond(countSyllables(textNow, lang), tcNow.start_ms, tcNow.end_ms) : null);
+  const tooFast = $derived(sps !== null && sps > ks.max_syllables_per_second);
+
+  /** Quando o cursor muda de bloco (ou o tempo muda por fora), os campos mostram o tempo desse bloco. */
+  $effect(() => {
+    void blockNow;
+    startTxt = tcNow ? fmtTc(tcNow.start_ms, ks.fps) : '';
+    endTxt = tcNow?.end_ms != null ? fmtTc(tcNow.end_ms, ks.fps) : '';
+    tcError = '';
+  });
+
+  function applyTc() {
+    if (!editor || readonly) return;
+    const s = startTxt.trim();
+    const e = endTxt.trim();
+    let tc: Timecode | null = null;
+    if (s || e) {
+      const start = s ? parseTc(s, ks.fps) : null;
+      if (start === null) return void (tcError = s ? t('Início inválido. Escreve HH:MM:SS:FF (por exemplo 00:01:05:12).') : t('Falta o início.'));
+      let end: number | null = null;
+      if (e) {
+        end = parseTc(e, ks.fps);
+        if (end === null) return void (tcError = t('Fim inválido. Escreve HH:MM:SS:FF.'));
+        if (end <= start) return void (tcError = t('O fim tem de ser depois do início.'));
+      }
+      tc = { start_ms: start, end_ms: end };
+    }
+    tcError = '';
+    setBlockTc(tc);
+  }
+
+  function setBlockTc(tc: Timecode | null) {
+    editor
+      ?.chain()
+      .command(({ tr, state }) => {
+        const at = state.selection.$from;
+        if (at.parent.type.name !== 'scriptBlock') return false;
+        tr.setNodeMarkup(at.before(), undefined, { ...at.parent.attrs, tc });
+        return true;
+      })
+      .run();
+  }
   const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
   const host: EditorHost = {
@@ -76,6 +131,13 @@
     undo: () => void project.undo(),
     redo: () => void project.redo(),
     scriptKind: () => scriptKind,
+    label: (k) => settings.blockLabel(scriptKind, k),
+    tcOn: () => ks.timecode,
+    tcText: (tc) => (tc.end_ms != null ? `${fmtTc(tc.start_ms, ks.fps)} → ${fmtTc(tc.end_ms, ks.fps)}` : fmtTc(tc.start_ms, ks.fps)),
+    tcFast: (text, tc) => {
+      const sps = syllablesPerSecond(countSyllables(text, lang), tc.start_ms, tc.end_ms);
+      return sps !== null && sps > ks.max_syllables_per_second;
+    },
     beforeChange: (prev, boundary, structural) => {
       // A ação mudou (escrever -> apagar, Enter, trocar de tipo...): fecha o passo anterior com o estado de antes.
       if (boundary && dirty) save(docToUnits(prev));
@@ -99,7 +161,7 @@
     createEntity: async (kind, name) => {
       const id = newId();
       const r = await project.dispatch(kind === 'location' ? { cmd: 'create_location', id, name } : { cmd: 'create_character', id, name });
-      if (r.ok) project.notify(`${kind === 'location' ? 'Local' : 'Personagem'} “${name}” ${kind === 'location' ? 'criado' : 'criada'}`, true);
+      if (r.ok) project.notify(kind === 'location' ? t('Local “{name}” criado', { name }) : t('Personagem “{name}” criada', { name }), true);
       return r.ok ? id : null;
     },
     newId,
@@ -116,7 +178,12 @@
   function refreshState() {
     if (!editor) return;
     const sel = editor.state.selection.$from;
-    kindNow = sel.parent.type.name === 'scriptBlock' ? sel.parent.attrs.kind : '';
+    const inBlock = sel.parent.type.name === 'scriptBlock';
+    kindNow = inBlock ? sel.parent.attrs.kind : '';
+    const tc = inBlock ? ((sel.parent.attrs.tc as Timecode | null) ?? null) : null;
+    if (JSON.stringify(tc) !== JSON.stringify(tcNow)) tcNow = tc;
+    blockNow = inBlock ? (sel.parent.attrs.bid ?? null) : null;
+    textNow = inBlock ? sel.parent.textBetween(0, sel.parent.content.size, ' ', (n) => project.nameOf(n.attrs.id) ?? '') : '';
     empty = editor.state.doc.childCount <= 2 && editor.state.doc.textContent.length === 0;
     const uid = currentSceneUid(editor);
     oncurrent?.(uid);
@@ -289,22 +356,34 @@
 </script>
 
 <div class="editor-wrap">
-  <div class="kind-bar" role="toolbar" aria-label="Tipo de bloco">
+  <div class="kind-bar" role="toolbar" aria-label={t('Tipo de bloco')}>
     {#each kinds as k}
       <button
         type="button"
         class="chip"
         class:active={kindNow === k}
         onmousedown={(e) => e.preventDefault()}
-        onclick={() => setKind(k)}>{blockLabelFor(scriptKind, k)}</button
+        onclick={() => setKind(k)}>{settings.blockLabel(scriptKind, k)}</button
       >
     {/each}
-    <button type="button" class="chip add" onmousedown={(e) => e.preventDefault()} onclick={newScene} title="Ctrl+Enter">+ {unitLabel}</button>
-    <span class="hint"><kbd>Tab</kbd> tipo · <kbd>@</kbd> personagem ou local · <kbd>Ctrl</kbd>+<kbd>Z</kbd> desfaz</span>
+    <button type="button" class="chip add" onmousedown={(e) => e.preventDefault()} onclick={newScene} title={t('Ctrl+Enter')}>+ {unitLabel}</button>
+    <span class="hint"><kbd>{t('Tab')}</kbd> {t('tipo ·')} <kbd>@</kbd> {t('personagem ou local ·')} <kbd>{t('Ctrl')}</kbd>+<kbd>{t('Z')}</kbd> {t('desfaz')}</span>
   </div>
+  {#if ks.timecode && !readonly && blockNow}
+    <div class="tc-bar" role="group" aria-label={t('Tempo da fala')}>
+      <span class="tc-title">{t('Tempo da fala')}</span>
+      <label>{t('Início')} <input class="tc-in" bind:value={startTxt} placeholder="00:00:00:00" inputmode="numeric" spellcheck="false" aria-invalid={!!tcError} onchange={applyTc} onkeydown={(e) => e.key === 'Enter' && applyTc()} /></label>
+      <label>{t('Fim')} <input class="tc-in" bind:value={endTxt} placeholder="00:00:00:00" inputmode="numeric" spellcheck="false" aria-invalid={!!tcError} onchange={applyTc} onkeydown={(e) => e.key === 'Enter' && applyTc()} /></label>
+      {#if tcNow}<button type="button" class="chip" onclick={() => { startTxt = ''; endTxt = ''; applyTc(); }}>{t('Limpar')}</button>{/if}
+      {#if sps !== null}
+        <span class={["tc-rate", tooFast && "fast"]} role="status">{t('{n} síl/s', { n: sps.toFixed(1).replace('.', ',') })}{tooFast ? ' · ' + t('acima do limite ({max})', { max: ks.max_syllables_per_second.toString().replace('.', ',') }) : ''}</span>
+      {/if}
+      {#if tcError}<span class="tc-err" role="alert">{tcError}</span>{/if}
+    </div>
+  {/if}
   <div class="page" bind:this={page}>
     {#if empty}
-      <div class="placeholder">Carrega Enter no título e começa a escrever. Usa <kbd>@</kbd> para ligar uma personagem ou um local.</div>
+      <div class="placeholder">{t('Carrega Enter no título e começa a escrever. Usa')} <kbd>@</kbd> {t('para ligar uma personagem ou um local.')}</div>
     {/if}
     <div bind:this={el} class="editor-host"></div>
   </div>

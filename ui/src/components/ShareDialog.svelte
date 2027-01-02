@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { translated } from '../lib/labels';
+  import { t } from '../lib/i18n.svelte';
   import { collab } from '../lib/collab.svelte';
   import { host } from '../lib/host.svelte';
   import { project } from '../lib/project.svelte';
@@ -20,7 +22,7 @@
   const owner = $derived(!collab.guest);
   const addrs = $derived(collab.net?.addrs ?? []);
   const link = (token: string) => collab.linkFor(token, addr ?? addrs[0]);
-  const roleLabel: Record<Role, string> = { owner: 'Anfitrião', editor: 'Edita', viewer: 'Só lê' };
+  const roleLabel = translated({ owner: 'Anfitrião', editor: 'Edita', viewer: 'Só lê' }) as Record<Role, string>;
 
   async function start(e: Event) {
     e.preventDefault();
@@ -60,64 +62,63 @@
 <svelte:window onkeydown={key} />
 
 <div class="search-backdrop" role="presentation" onclick={close}>
-  <div class="import-box share-box" role="dialog" aria-label="Partilhar" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
+  <div class="import-box share-box" role="dialog" aria-label={t('Partilhar')} tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
     <header class="import-head">
-      <h2>{owner ? 'Partilhar' : 'Pessoas no projeto'}</h2>
-      <button class="btn ghost-solid" aria-label="Fechar" onclick={close}>✕</button>
+      <h2>{owner ? t('Partilhar') : t('Pessoas no projeto')}</h2>
+      <button class="btn ghost-solid" aria-label={t('Fechar')} onclick={close}>✕</button>
     </header>
 
     {#if owner && !collab.sharing}
       <form onsubmit={start} class="stack">
-        <p>Quem tiver a ligação escreve contigo, ao mesmo tempo. Vês as alterações dos outros enquanto acontecem, e cada pessoa desfaz só o que fez.</p>
+        <p>{t('Quem tiver a ligação escreve contigo, ao mesmo tempo. Vês as alterações dos outros enquanto acontecem, e cada pessoa desfaz só o que fez.')}</p>
         <label class="stack">
-          <span class="muted">O teu nome</span>
-          <input bind:value={name} maxlength="32" placeholder="Como os outros te vão ver" />
+          <span class="muted">{t('O teu nome')}</span>
+          <input bind:value={name} maxlength="32" placeholder={t('Como os outros te vão ver')} />
         </label>
-        <button class="btn primary" type="submit" disabled={working}>{working ? 'A abrir…' : 'Começar a partilhar'}</button>
+        <button class="btn primary" type="submit" disabled={working}>{working ? t('A abrir…') : t('Começar a partilhar')}</button>
         <p class="muted small-print">
-          Funciona na mesma rede (Wi-Fi ou cabo) ou por VPN. A ligação não é cifrada, por isso não a uses na internet aberta.
-          Na primeira vez o Windows pergunta se deixas a app comunicar na rede: aceita para redes privadas.
+          {t('Funciona na mesma rede (Wi-Fi ou cabo) ou por VPN. A ligação não é cifrada, por isso não a uses na internet aberta. Na primeira vez o Windows pergunta se deixas a app comunicar na rede: aceita para redes privadas.')}
         </p>
       </form>
     {:else}
       {#if owner}
         {#if addrs.length > 1}
           <label class="stack">
-            <span class="muted">Endereço desta máquina</span>
+            <span class="muted">{t('Endereço desta máquina')}</span>
             <select bind:value={addr}>
               {#each addrs as a}<option value={a}>{a}</option>{/each}
             </select>
           </label>
         {:else if addrs.length === 0}
-          <p class="import-warn">Não consegui descobrir o endereço desta máquina na rede. Troca o endereço na ligação pelo que aparece nas definições de rede.</p>
+          <p class="import-warn">{t('Não consegui descobrir o endereço desta máquina na rede. Troca o endereço na ligação pelo que aparece nas definições de rede.')}</p>
         {/if}
 
-        <h3>Ligações de convite</h3>
+        <h3>{t('Ligações de convite')}</h3>
         {#each collab.invites as inv}
           <div class="invite">
-            <span class="role-tag" class:viewer={inv.role === 'viewer'}>{inv.role === 'viewer' ? 'Só lê' : 'Edita'}</span>
-            <input readonly value={link(inv.token)} data-link={inv.role} aria-label="Ligação para {inv.role === 'viewer' ? 'leitores' : 'editores'}" onfocus={(e) => e.currentTarget.select()} />
-            <button class="btn small" onclick={() => copy(inv.token, inv.role)}>{copied === inv.role ? 'Copiado' : 'Copiar'}</button>
+            <span class="role-tag" class:viewer={inv.role === 'viewer'}>{inv.role === 'viewer' ? t('Só lê') : t('Edita')}</span>
+            <input readonly value={link(inv.token)} data-link={inv.role} aria-label={inv.role === 'viewer' ? t('Ligação para leitores') : t('Ligação para editores')} onfocus={(e) => e.currentTarget.select()} />
+            <button class="btn small" onclick={() => copy(inv.token, inv.role)}>{copied === inv.role ? t('Copiado') : t('Copiar')}</button>
           </div>
         {/each}
-        <p class="muted small-print">Quem recebe a ligação entra com o nome que escolher. Podes remover alguém a qualquer momento.</p>
+        <p class="muted small-print">{t('Quem recebe a ligação entra com o nome que escolher. Podes remover alguém a qualquer momento.')}</p>
       {/if}
 
-      <h3>Pessoas ({collab.peers.length})</h3>
+      <h3>{t('Pessoas ({n})', { n: collab.peers.length })}</h3>
       <ul class="people">
         {#each collab.peers as p (p.id)}
           <li>
             <span class="avatar" class:offline={!p.online} style:--c={p.color}>{initials(p.name)}</span>
             <span class="who">
               <strong>{p.name}{p.me ? ' (tu)' : ''}</strong>
-              <span class="muted">{p.role === 'owner' ? 'Anfitrião' : roleLabel[p.role]} · {whereIs(p)}</span>
+              <span class="muted">{roleLabel[p.role]} · {whereIs(p)}</span>
             </span>
             {#if owner && p.role !== 'owner'}
-              <select aria-label="Função de {p.name}" value={p.role} onchange={(e) => collab.setRole(p.id, e.currentTarget.value as Role)}>
-                <option value="editor">Edita</option>
-                <option value="viewer">Só lê</option>
+              <select aria-label={t('Função de {name}', { name: p.name })} value={p.role} onchange={(e) => collab.setRole(p.id, e.currentTarget.value as Role)}>
+                <option value="editor">{t('Edita')}</option>
+                <option value="viewer">{t('Só lê')}</option>
               </select>
-              <button class="btn small danger-ghost" onclick={() => collab.kick(p.id)}>Remover</button>
+              <button class="btn small danger-ghost" onclick={() => collab.kick(p.id)}>{t('Remover')}</button>
             {/if}
           </li>
         {/each}
@@ -125,17 +126,17 @@
 
       {#if owner}
         <footer class="import-foot share-foot">
-          <button class="btn" onclick={() => collab.regenerate()} title="As ligações antigas deixam de funcionar; quem já entrou continua">Gerar novas ligações</button>
+          <button class="btn" onclick={() => collab.regenerate()} title={t('As ligações antigas deixam de funcionar; quem já entrou continua')}>{t('Gerar novas ligações')}</button>
           {#if confirmStop}
-            <span class="muted">Todos são desligados.</span>
-            <button class="btn danger-ghost" onclick={stop} disabled={working}>Parar mesmo</button>
-            <button class="btn" onclick={() => (confirmStop = false)}>Cancelar</button>
+            <span class="muted">{t('Todos são desligados.')}</span>
+            <button class="btn danger-ghost" onclick={stop} disabled={working}>{t('Parar mesmo')}</button>
+            <button class="btn" onclick={() => (confirmStop = false)}>{t('Cancelar')}</button>
           {:else}
-            <button class="btn danger-ghost" onclick={() => (confirmStop = true)}>Parar de partilhar</button>
+            <button class="btn danger-ghost" onclick={() => (confirmStop = true)}>{t('Parar de partilhar')}</button>
           {/if}
         </footer>
       {:else}
-        <footer class="import-foot"><button class="btn" onclick={() => host.leave()}>Sair do projeto</button></footer>
+        <footer class="import-foot"><button class="btn" onclick={() => host.leave()}>{t('Sair do projeto')}</button></footer>
       {/if}
     {/if}
     {#if project.error}<p class="import-warn" role="alert">{project.error}</p>{/if}

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/domain", "crates/store", "crates/persist-fs", "crates/fountain", "crates/importers", "crates/pdf-export", "crates/app-core", "crates/collab-server", "crates/dev-server"]
+members = ["crates/domain", "crates/store", "crates/persist-fs", "crates/fountain",
+    "crates/fdx", "crates/importers", "crates/pdf-export", "crates/app-core", "crates/collab-server", "crates/dev-server"]
 
 exclude = ["src-tauri"]
 

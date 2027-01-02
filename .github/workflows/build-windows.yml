@@ -1,14 +1,27 @@
 name: Build Windows app
 
-# Corre à mão em Actions > "Build Windows app" > Run workflow, ou ao criar uma tag v*.
+# Corre à mão em Actions > "Build Windows app" > Run workflow (só compila e guarda o instalador),
+# ou ao criar uma tag v1.2.3, que também publica uma Release com o instalador e o latest.json
+# de que a app precisa para se atualizar sozinha. Passos de configuração: UPDATES.md.
 on:
   workflow_dispatch:
   push:
     tags: ['v*']
 
+permissions:
+  contents: write # criar a Release e carregar os ficheiros
+
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      # Sem a chave privada o instalador compila na mesma, mas sem atualizações automáticas.
+      SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      # Entram na compilação da app (src-tauri/src/updates.rs): de onde vêm as atualizações e a chave pública.
+      SCRIPTFORGE_UPDATE_REPO: ${{ github.repository }}
+      SCRIPTFORGE_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
     steps:
       - uses: actions/checkout@v4
 
@@ -26,6 +39,15 @@ jobs:
             . -> target
             src-tauri -> target
 
+      - name: Check the release scripts
+        run: node e2e/unit-release.mjs
+
+      # A versão do instalador e da app vem da tag (v1.2.3 -> 1.2.3).
+      - name: Set version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node scripts/set-version.mjs "$GITHUB_REF_NAME"
+        shell: bash
+
       - name: Install UI dependencies
         run: npm ci
         working-directory: ui
@@ -41,10 +63,21 @@ jobs:
         run: npm run build
         working-directory: ui
 
-      - name: Build installer
-        # bash: no PowerShell a vírgula é o operador de lista e o valor chega como "nsis msi"
+      - name: Build installer (with updater signature)
+        if: env.SIGNING_KEY != ''
+        # bash: no PowerShell a vírgula é o operador de lista e o valor chega como "nsis msi".
+        # A opção vai num ficheiro porque aspas dentro de um argumento mudam entre shells do Windows.
         shell: bash
-        run: tauri build --bundles nsis,msi
+        run: |
+          echo '{"bundle":{"createUpdaterArtifacts":true}}' > updater.conf.json
+          tauri build --bundles nsis,msi --config updater.conf.json
+
+      - name: Build installer (no updater key)
+        if: env.SIGNING_KEY == ''
+        shell: bash
+        run: |
+          echo "::warning::Falta o segredo TAURI_SIGNING_PRIVATE_KEY: o instalador não terá atualizações automáticas (ver UPDATES.md)."
+          tauri build --bundles nsis,msi
 
       - name: Upload installers
         uses: actions/upload-artifact@v4
@@ -53,5 +86,31 @@ jobs:
           if-no-files-found: error
           path: |
             src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/nsis/*.sig
             src-tauri/target/release/bundle/msi/*.msi
             src-tauri/target/release/scriptforge-desktop.exe
+
+      # A Release só fica visível (e a app só a vê) depois de ter todos os ficheiros: sai de rascunho no fim.
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNING_KEY != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          SETUP=$(ls src-tauri/target/release/bundle/nsis/*-setup.exe | head -n 1)
+          MSI=$(ls src-tauri/target/release/bundle/msi/*.msi | head -n 1)
+          test -f "$SETUP.sig" || { echo "::error::Falta a assinatura $SETUP.sig (createUpdaterArtifacts)."; exit 1; }
+          gh release create "$TAG" --draft --generate-notes --title "ScriptForge ${TAG#v}"
+          gh release view "$TAG" --json body --jq .body > release-notes.md
+          node scripts/make-latest-json.mjs --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
+            --installer "$SETUP" --signature "$SETUP.sig" --notes release-notes.md --out latest.json
+          gh release upload "$TAG" "$SETUP" "$SETUP.sig" "$MSI" latest.json --clobber
+          # versões de teste (v1.2.3-beta.1) saem como pré-lançamento: o GitHub não as serve como "última",
+          # por isso quem tem a versão estável não é atualizado para elas
+          if [[ "$TAG" == *-* ]]; then
+            gh release edit "$TAG" --draft=false --prerelease
+          else
+            gh release edit "$TAG" --draft=false --latest
+          fi

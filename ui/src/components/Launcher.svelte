@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
+  import UpdateButton from './UpdateButton.svelte';
+  import { settings } from '../lib/settings.svelte';
   import { host } from '../lib/host.svelte';
   import { importer } from '../lib/importer.svelte';
 
@@ -40,17 +43,17 @@
 
 <main class="launcher">
   <div class="launch-card">
-    <div class="launch-brand">SF</div>
-    <h1>ScriptForge</h1>
-    <p class="muted">Escolhe um projeto ou começa um novo.</p>
+    <div class="launch-brand">{t('SF')}</div>
+    <h1>{t('ScriptForge')}</h1>
+    <p class="muted">{t('Escolhe um projeto ou começa um novo.')}</p>
 
     <form class="new-project" onsubmit={create}>
-      <input bind:this={input} bind:value={name} placeholder="Nome do novo projeto" aria-label="Nome do novo projeto" maxlength="80" />
-      <button class="btn primary" type="submit" disabled={!name.trim() || host.busy}>Criar projeto</button>
+      <input bind:this={input} bind:value={name} placeholder={t('Nome do novo projeto')} aria-label={t('Nome do novo projeto')} maxlength="80" />
+      <button class="btn primary" type="submit" disabled={!name.trim() || host.busy}>{t('Criar projeto')}</button>
     </form>
 
     {#if projects.length}
-      <h3>Os teus projetos</h3>
+      <h3>{t('Os teus projetos')}</h3>
       <ul class="project-list">
         {#each projects as p (p.path)}
           <li>
@@ -62,21 +65,22 @@
         {/each}
       </ul>
     {:else}
-      <p class="muted empty-list">Ainda não tens projetos. Cria o primeiro acima.</p>
+      <p class="muted empty-list">{t('Ainda não tens projetos. Cria o primeiro acima.')}</p>
     {/if}
 
     <div class="launch-foot">
-      <button class="btn" type="button" onclick={browse} disabled={host.busy}>Abrir pasta…</button>
-      <button class="btn" type="button" onclick={() => fileInput.click()} disabled={host.busy}>Importar ficheiro…</button>
-      <input bind:this={fileInput} type="file" hidden accept=".starc,.fountain,.spmd,.txt,.text" onchange={importNew} aria-label="Importar ficheiro para um projeto novo" />
-      {#if host.app}<span class="muted path" title={host.app.root}>Os novos ficam em {host.app.root}</span>{/if}
+      <button class="btn" type="button" onclick={browse} disabled={host.busy}>{t('Abrir pasta…')}</button>
+      <button class="btn" type="button" onclick={() => fileInput.click()} disabled={host.busy}>{t('Importar ficheiro…')}</button>
+      <input bind:this={fileInput} type="file" hidden accept=".starc,.fountain,.spmd,.txt,.text" onchange={importNew} aria-label={t('Importar ficheiro para um projeto novo')} />
+      {#if host.app}<span class="muted path" title={host.app.root}>{t('Os novos ficam em {path}', { path: host.app.root })}</span>{/if}
     </div>
     {#if manual}
       <form class="new-project" onsubmit={openTyped}>
-        <input bind:value={typedPath} placeholder="Caminho da pasta do projeto" aria-label="Caminho da pasta do projeto" />
-        <button class="btn" type="submit" disabled={!typedPath.trim() || host.busy}>Abrir</button>
+        <input bind:value={typedPath} placeholder={t('Caminho da pasta do projeto')} aria-label={t('Caminho da pasta do projeto')} />
+        <button class="btn" type="submit" disabled={!typedPath.trim() || host.busy}>{t('Abrir')}</button>
       </form>
     {/if}
     {#if host.error}<p class="launch-error" role="alert">{host.error}</p>{/if}
+    <div class="launch-version"><button class="btn ghost-solid" onclick={() => (settings.open = true)}>{t('Definições')}</button><UpdateButton /></div>
   </div>
 </main>

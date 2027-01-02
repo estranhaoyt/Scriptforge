@@ -26,6 +26,7 @@ export interface Settings {
   ui_language: UiLang;
   script_language: ScriptLang;
   default_kind: ScriptKind;
+  auto_check_updates: boolean;
   pdf: PdfSettings;
   kinds: Record<string, KindSettings>;
 }
@@ -53,6 +54,7 @@ export function defaultSettings(): Settings {
     ui_language: 'pt-PT',
     script_language: 'pt',
     default_kind: 'film',
+    auto_check_updates: true,
     pdf: { paper: 'a4', font_size: 12, title_page: true, page_numbers: true },
     kinds: Object.fromEntries(KINDS.map((k) => [k, defaultKindSettings(k)])),
   };

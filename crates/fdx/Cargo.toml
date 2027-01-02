@@ -1,0 +1,8 @@
+[package]
+name = "fdx"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+domain = { path = "../domain" }
+thiserror.workspace = true

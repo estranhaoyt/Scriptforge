@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import { project } from '../lib/project.svelte';
   import { assetUrl } from '../lib/backend';
   import type { Character, Location, Note, Slide, SlideItem } from '../lib/types';
@@ -28,7 +29,7 @@
       kind: 'entity' as const,
       missing,
       type: en?.entity ?? 'missing',
-      name: project.nameOf(item.target) ?? 'em falta',
+      name: project.nameOf(item.target) ?? t('em falta'),
       hash,
       text: text.length > 140 ? text.slice(0, 139) + '…' : text,
     };
@@ -43,17 +44,17 @@
       {#if it.kind === 'text'}
         <p class="s-text">{it.text}</p>
       {:else if it.kind === 'image'}
-        {#if it.hash}<img class="s-image" src={assetUrl(it.hash)} alt={it.alt} />{:else}<div class="s-image missing">imagem em falta</div>{/if}
+        {#if it.hash}<img class="s-image" src={assetUrl(it.hash)} alt={it.alt} />{:else}<div class="s-image missing">{t('imagem em falta')}</div>{/if}
       {:else}
         <figure class="s-entity {it.type}" class:missing={it.missing}>
           {#if it.hash}<img src={assetUrl(it.hash)} alt="" />{:else}<div class="s-ph">{it.name.slice(0, 1).toUpperCase()}</div>{/if}
           <figcaption>
             <strong>{it.name}</strong>
-            {#if it.missing}<small>no lixo ou apagado</small>{:else if it.text}<small>{it.text}</small>{/if}
+            {#if it.missing}<small>{t('no lixo ou apagado')}</small>{:else if it.text}<small>{it.text}</small>{/if}
           </figcaption>
         </figure>
       {/if}
     {/each}
   </div>
-  {#if !slide.title && !items.length}<p class="s-empty">Slide vazio</p>{/if}
+  {#if !slide.title && !items.length}<p class="s-empty">{t('Slide vazio')}</p>{/if}
 </div>

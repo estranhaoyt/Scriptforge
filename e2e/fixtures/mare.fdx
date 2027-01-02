@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<FinalDraft DocumentType="Script" Template="No" Version="5">
+  <Content>
+    <Paragraph Type="Scene Heading"><SceneProperties Length="1/8" Page="1"/><Text>EXT. CAIS - DIA</Text></Paragraph>
+    <Paragraph Type="Action"><Text>O vento.</Text></Paragraph>
+    <Paragraph Type="Character"><Text>ANA</Text></Paragraph>
+    <Paragraph Type="Dialogue"><Text>Chegámos tarde.</Text></Paragraph>
+    <Paragraph Type="Scene Heading"><Text>INT. TASCA - NOITE</Text></Paragraph>
+    <Paragraph Type="Character"><Text>RUI</Text></Paragraph>
+    <Paragraph Type="Dialogue"><Text>Nunca é tarde.</Text></Paragraph>
+  </Content>
+  <TitlePage><Content><Paragraph Alignment="Center"><Text>Maré FDX</Text></Paragraph></Content></TitlePage>
+</FinalDraft>

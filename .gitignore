@@ -3,3 +3,8 @@ node_modules/
 ui/dist/
 src-tauri/target/
 src-tauri/gen/
+
+# Chave privada das atualizações: nunca vai para o repositório (ver UPDATES.md)
+*.key
+.tauri/
+updater.conf.json

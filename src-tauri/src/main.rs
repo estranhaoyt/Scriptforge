@@ -2,6 +2,8 @@
 // expõe-o como o comando `api` e serve as imagens (assets) por um esquema próprio.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod updates;
+
 use app_core::Host;
 use collab_server::{lock, Config, ShareController};
 use std::sync::{Arc, Mutex};
@@ -21,6 +23,8 @@ fn api(state: tauri::State<AppState>, body: String) -> String {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::UpdateState::default())
         .setup(|app| {
             // Os projetos novos ficam em Documentos/ScriptForge; o último aberto reabre sozinho.
             // SCRIPTFORGE_ROOT muda essa pasta (útil em desenvolvimento e testes).
@@ -77,7 +81,13 @@ fn main() {
                 None => Response::builder().status(404).body(Vec::new()).unwrap(),
             }
         })
-        .invoke_handler(tauri::generate_handler![api])
+        .invoke_handler(tauri::generate_handler![
+            api,
+            updates::app_version,
+            updates::update_check,
+            updates::update_install,
+            updates::update_progress
+        ])
         .run(tauri::generate_context!())
         .expect("erro ao executar o ScriptForge");
 }

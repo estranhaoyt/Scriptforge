@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import { project, newId } from '../lib/project.svelte';
   import { nav } from '../lib/nav.svelte';
   import { assetUrl } from '../lib/backend';
@@ -6,7 +7,7 @@
   import { ScriptDuration } from '../lib/duration.svelte';
   import { estimateUnitSeconds, fmtDuration } from '../lib/duration';
   import { settings } from '../lib/settings.svelte';
-  import { unitLabelPlural, countUnits, countWords } from '../lib/labels';
+  import { unitLabelPlural, countUnits, countWords, unitLow, unitsLow, unitName } from '../lib/labels';
   import type { Character, Id, Location, Unit } from '../lib/types';
 
   /** Quadro de cenas: o mesmo guião visto como cartões ou linha do tempo, com reordenação e destaque por personagem/local. */
@@ -41,7 +42,7 @@
     if (!sc) return;
     const unit = newId();
     const n = sc.script.units.length + 1;
-    if ((await project.dispatch({ cmd: 'add_unit', script: sc.id, unit, title: `${unitLabel} ${n}` })).ok) {
+    if ((await project.dispatch({ cmd: 'add_unit', script: sc.id, unit, title: `${unitName(unitLabel)} ${n}` })).ok) {
       nav.scriptId = sc.id;
     }
   }
@@ -82,17 +83,17 @@
 <section class="board">
   <header class="board-bar">
     {#if sc}
-      <select class="pick-script" aria-label="Guião" value={sc.id} onchange={(e) => (nav.scriptId = e.currentTarget.value)}>
+      <select class="pick-script" aria-label={t('Guião')} value={sc.id} onchange={(e) => (nav.scriptId = e.currentTarget.value)}>
         {#each scripts as s (s.id)}<option value={s.id}>{(s.entity as { name: string }).name}</option>{/each}
       </select>
-      <div class="seg" role="group" aria-label="Vista">
-        <button class:on={mode === 'cards'} aria-pressed={mode === 'cards'} onclick={() => (mode = 'cards')}>Cartões</button>
-        <button class:on={mode === 'timeline'} aria-pressed={mode === 'timeline'} onclick={() => (mode = 'timeline')}>Linha do tempo</button>
+      <div class="seg" role="group" aria-label={t('Vista')}>
+        <button class:on={mode === 'cards'} aria-pressed={mode === 'cards'} onclick={() => (mode = 'cards')}>{t('Cartões')}</button>
+        <button class:on={mode === 'timeline'} aria-pressed={mode === 'timeline'} onclick={() => (mode = 'timeline')}>{t('Linha do tempo')}</button>
       </div>
       <label class="focus">
-        <span class="muted">Destacar</span>
-        <select bind:value={focus} aria-label="Destacar onde aparece">
-          <option value="">Ninguém</option>
+        <span class="muted">{t('Destacar')}</span>
+        <select bind:value={focus} aria-label={t('Destacar onde aparece')}>
+          <option value="">{t('Ninguém')}</option>
           {#each focusables as f (f.id)}<option value={f.id}>{f.name}</option>{/each}
         </select>
       </label>
@@ -103,7 +104,7 @@
   </header>
 
   {#if !sc}
-    <div class="empty-state"><h2>Quadro de cenas</h2><p class="muted">Cria um guião no separador Guião para o veres aqui como cartões e linha do tempo.</p></div>
+    <div class="empty-state"><h2>{t('Quadro de cenas')}</h2><p class="muted">{t('Cria um guião no separador Guião para o veres aqui como cartões e linha do tempo.')}</p></div>
   {:else if mode === 'cards'}
     <div class="cards" role="list">
       {#each infos as it, n (it.unit.id)}
@@ -123,20 +124,20 @@
         >
           <header>
             <span class="num">{n + 1}</span>
-            <input class="card-title" value={it.unit.title} aria-label={`Título da ${unitLabel.toLowerCase()} ${n + 1}`} onblur={(e) => rename(it.unit, e.currentTarget.value)} onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
+            <input class="card-title" value={it.unit.title} aria-label={t('Título da {unit} {n}', { unit: unitLow(unitLabel), n: n + 1 })} onblur={(e) => rename(it.unit, e.currentTarget.value)} onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
             <span class="move">
-              <button type="button" aria-label="Mover para trás" disabled={n === 0} onclick={() => move(it.unit.id, -1)}>←</button>
-              <button type="button" aria-label="Mover para a frente" disabled={n === infos.length - 1} onclick={() => move(it.unit.id, 1)}>→</button>
+              <button type="button" aria-label={t('Mover para trás')} disabled={n === 0} onclick={() => move(it.unit.id, -1)}>←</button>
+              <button type="button" aria-label={t('Mover para a frente')} disabled={n === infos.length - 1} onclick={() => move(it.unit.id, 1)}>→</button>
             </span>
           </header>
           <button type="button" class="card-body" onclick={() => open(it.unit)}>
-            {#if it.preview}{it.preview}{:else}<span class="muted">Vazia. Clica para escrever.</span>{/if}
+            {#if it.preview}{it.preview}{:else}<span class="muted">{t('Vazia. Clica para escrever.')}</span>{/if}
           </button>
           <footer>
             <span class="faces">
               {#each it.refs.slice(0, 7) as r (r)}
                 {@const a = avatar(r)}
-                <span class="face {a.kind}" class:on={r === focus} title={project.nameOf(r) ?? 'em falta'}>
+                <span class="face {a.kind}" class:on={r === focus} title={project.nameOf(r) ?? t('em falta')}>
                   {#if a.hash}<img src={assetUrl(a.hash)} alt="" />{:else}{a.letter}{/if}
                 </span>
               {/each}
@@ -146,7 +147,7 @@
           </footer>
         </div>
       {:else}
-        <p class="muted pad">Este guião ainda não tem {unitLabelPlural(unitLabel).toLowerCase()}.</p>
+        <p class="muted pad">{t('Este guião ainda não tem {units}.', { units: unitsLow(unitLabel) })}</p>
       {/each}
     </div>
   {:else}
@@ -163,11 +164,11 @@
           onclick={() => open(it.unit)}
         >
           <span class="num">{n + 1}</span>
-          <span class="t">{it.unit.title || 'Sem título'}</span>
+          <span class="t">{it.unit.title || t('Sem título')}</span>
           <span class="w">{it.words}</span>
         </button>
       {/each}
     </div>
-    <p class="muted pad">A largura de cada {unitLabel.toLowerCase()} é proporcional ao número de palavras. Escolhe uma personagem ou um local em “Destacar” para ver onde aparece.</p>
+    <p class="muted pad">{t('A largura de cada {unit} é proporcional ao número de palavras. Escolhe uma personagem ou um local em “Destacar” para ver onde aparece.', { unit: unitLow(unitLabel) })}</p>
   {/if}
 </section>

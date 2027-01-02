@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { translated } from '../lib/labels';
+  import { t } from '../lib/i18n.svelte';
+  import { tCore as tr } from '../lib/i18n-core';
   import { tick } from 'svelte';
   import { project } from '../lib/project.svelte';
   import { nav } from '../lib/nav.svelte';
@@ -6,7 +9,7 @@
 
   /** Pesquisa global (Ctrl+K): personagens, locais, notas, guiões, cenas, texto dos guiões, mapas, apresentações e etiquetas. */
   const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  const kindLabel: Record<string, string> = {
+  const kindLabel = translated({
     character: 'Personagem',
     location: 'Local',
     note: 'Nota',
@@ -15,7 +18,7 @@
     text: 'Texto',
     mind_map: 'Mapa mental',
     presentation: 'Apresentação',
-  };
+  });
 
   interface Hit {
     key: string;
@@ -50,10 +53,10 @@
         const sc = en as Script;
         add(e, 'script', sc.name);
         for (const u of sc.units) {
-          out.push({ key: `${e.id}:${u.id}`, kind: 'scene', title: u.title || 'Sem título', sub: sc.name, tags: [], hay: plain(u.title), open: () => nav.openScene(e.id, u.id) });
+          out.push({ key: `${e.id}:${u.id}`, kind: 'scene', title: u.title || t('Sem título'), sub: sc.name, tags: [], hay: plain(u.title), open: () => nav.openScene(e.id, u.id) });
           for (const b of u.blocks) {
             const t = blockText(b);
-            if (t.trim().length > 2) out.push({ key: `${e.id}:${u.id}:${b.id}`, kind: 'text', title: t.length > 90 ? t.slice(0, 89) + '…' : t, sub: `${sc.name} › ${u.title || 'Sem título'}`, tags: [], hay: plain(t), open: () => nav.openScene(e.id, u.id) });
+            if (t.trim().length > 2) out.push({ key: `${e.id}:${u.id}:${b.id}`, kind: 'text', title: t.length > 90 ? t.slice(0, 89) + '…' : t, sub: `${sc.name} › ${u.title || tr('Sem título')}`, tags: [], hay: plain(t), open: () => nav.openScene(e.id, u.id) });
           }
         }
       }
@@ -115,13 +118,13 @@
 {#if nav.searching}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="search-backdrop" onclick={close}>
-    <div class="search-box" role="dialog" aria-label="Pesquisa" onclick={(e) => e.stopPropagation()}>
+    <div class="search-box" role="dialog" aria-label={t('Pesquisa')} onclick={(e) => e.stopPropagation()}>
       <input
         bind:this={input}
         bind:value={query}
         onkeydown={key}
-        placeholder="Pesquisar personagens, locais, notas, cenas, texto, etiquetas…"
-        aria-label="Pesquisar"
+        placeholder={t('Pesquisar personagens, locais, notas, cenas, texto, etiquetas…')}
+        aria-label={t('Pesquisar')}
         role="combobox"
         aria-expanded={hits.length > 0}
         aria-controls="search-results"
@@ -137,8 +140,8 @@
             </button>
           </li>
         {/each}
-        {#if query.trim() && !hits.length}<li class="muted pad">Nada encontrado para “{query.trim()}”.</li>{/if}
-        {#if !query.trim()}<li class="muted pad">Escreve para pesquisar em todo o projeto. ↑ ↓ para escolher, Enter para abrir, Esc para fechar.</li>{/if}
+        {#if query.trim() && !hits.length}<li class="muted pad">{t('Nada encontrado para “{q}”.', { q: query.trim() })}</li>{/if}
+        {#if !query.trim()}<li class="muted pad">{t('Escreve para pesquisar em todo o projeto. ↑ ↓ para escolher, Enter para abrir, Esc para fechar.')}</li>{/if}
       </ul>
     </div>
   </div>

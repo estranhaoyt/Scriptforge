@@ -17,6 +17,8 @@ const MAX_IMPORT: usize = 512 * 1024 * 1024;
 pub enum Format {
     Starc,
     Fountain,
+    /// Final Draft (.fdx)
+    Fdx,
     Text,
 }
 
@@ -68,6 +70,12 @@ fn detect(name: &str, bytes: &[u8]) -> Format {
         Format::Starc
     } else if lower.ends_with(".fountain") || lower.ends_with(".spmd") {
         Format::Fountain
+    } else if lower.ends_with(".fdx")
+        || bytes[..bytes.len().min(2048)]
+            .windows(11)
+            .any(|w| w == b"<FinalDraft")
+    {
+        Format::Fdx
     } else {
         Format::Text
     }
@@ -101,6 +109,19 @@ fn parse(src: &ImportSource, kind: Option<ScriptKind>) -> Result<(Format, Import
     let err = |e: ImportError| e.to_string();
     let plan = match format {
         Format::Starc => importers::starc::parse(&bytes).map_err(err)?,
+        Format::Fdx => {
+            let kind = match kind {
+                Some(k @ (ScriptKind::Film | ScriptKind::Series | ScriptKind::Stage)) => k,
+                _ => ScriptKind::Film,
+            };
+            let script = importers::fdx_in::parse(&bytes, kind, &name)
+                .map_err(err)?
+                .script;
+            ImportPlan {
+                scripts: vec![script],
+                ..Default::default()
+            }
+        }
         Format::Fountain | Format::Text => {
             let kind = kind.unwrap_or(ScriptKind::Film);
             let script = if format == Format::Fountain {
@@ -963,5 +984,110 @@ mod tests {
             panic!()
         };
         assert_eq!(sc.name, "Tiras");
+    }
+
+    const FDX: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<FinalDraft DocumentType="Script" Template="No" Version="5"><Content>
+<Paragraph Type="Scene Heading"><SceneProperties Length="1/8" Page="1"/><Text>EXT. CAIS - DIA</Text></Paragraph>
+<Paragraph Type="Action"><Text>O vento.</Text></Paragraph>
+<Paragraph Type="Character"><Text>ANA</Text></Paragraph>
+<Paragraph Type="Dialogue"><Text>Chegámos tarde.</Text></Paragraph>
+<Paragraph Type="Character"><Text>RUI</Text></Paragraph>
+<Paragraph Type="Parenthetical"><Text>(baixo)</Text></Paragraph>
+<Paragraph Type="Dialogue"><Text>Nunca é tarde.</Text></Paragraph>
+<Paragraph Type="Scene Heading"><Text>INT. TASCA - NOITE</Text></Paragraph>
+<Paragraph Type="Character"><Text>ANA</Text></Paragraph>
+<Paragraph Type="Dialogue"><Text>Olá.</Text></Paragraph>
+</Content><TitlePage><Content><Paragraph><Text>Maré</Text></Paragraph></Content></TitlePage></FinalDraft>"#;
+
+    #[test]
+    fn fdx_is_detected_imported_linked_and_exported_back() {
+        // por extensão e, sem extensão, pelo conteúdo
+        assert_eq!(detect("x.fdx", b"qualquer"), Format::Fdx);
+        assert_eq!(detect("guiao", FDX.as_bytes()), Format::Fdx);
+        assert_eq!(
+            detect(
+                "guiao.txt",
+                b"INT. CASA
+"
+            ),
+            Format::Text
+        );
+
+        let mut s = session();
+        let pre = s
+            .import_preview(src("mare.fdx", FDX.as_bytes()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(pre["format"], "fdx");
+        assert_eq!(pre["scripts"][0]["name"], "Maré");
+        assert_eq!(pre["scripts"][0]["units"], 2);
+        let r = s
+            .import_apply(src("mare.fdx", FDX.as_bytes()), ImportOptions::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(r["characters"], 2, "Ana e Rui, sem duplicar a Ana");
+        assert_eq!(r["locations"], 2, "Cais e Tasca");
+
+        // exportar e voltar a importar dá a mesma estrutura
+        let script = entries(&s)
+            .into_iter()
+            .find_map(|(i, e)| matches!(e, Entity::Script(_)).then_some(i))
+            .unwrap();
+        let xml = fdx::export(s.store.project(), script).unwrap();
+        let mut t = session();
+        t.import_apply(src("volta.fdx", xml.as_bytes()), ImportOptions::default())
+            .unwrap();
+        let kinds = |sess: &Session<MemRepo>| -> Vec<String> {
+            let (_, Entity::Script(sc)) = entries(sess)
+                .into_iter()
+                .find(|(_, e)| matches!(e, Entity::Script(_)))
+                .unwrap()
+            else {
+                panic!()
+            };
+            sc.units
+                .iter()
+                .flat_map(|u| u.blocks.iter().map(|b| b.kind.clone()))
+                .collect()
+        };
+        assert_eq!(kinds(&s), kinds(&t));
+        assert_eq!(
+            entries(&t)
+                .iter()
+                .filter(|(_, e)| matches!(e, Entity::Character(_)))
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_broken_fdx_fails_cleanly_and_stage_kind_is_kept() {
+        let mut s = session();
+        let e = s
+            .import_preview(src("x.fdx", b"<FinalDraft><Content><Paragraph"))
+            .unwrap_err();
+        assert!(e.contains("Final Draft"), "{e}");
+        assert!(s.import_preview(src("x.fdx", b"isto nao e xml")).is_err());
+        // só aceita filme, série e teatro; BD cai para filme
+        let r = s
+            .import_apply(
+                src("peca.fdx", FDX.as_bytes()),
+                ImportOptions {
+                    kind: Some(ScriptKind::Stage),
+                    ..ImportOptions::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(r["scripts"], 1);
+        let kind = entries(&s)
+            .into_iter()
+            .find_map(|(_, e)| match e {
+                Entity::Script(sc) => Some(sc.kind),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(kind, ScriptKind::Stage);
     }
 }

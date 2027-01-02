@@ -1,3 +1,4 @@
+import { tCore as tr } from './i18n-core';
 import type { Id, Script } from './types';
 import { blockText, countWords } from './scenes';
 
@@ -63,7 +64,7 @@ export function scriptStats(script: Script, nameOf: (id: Id) => string | null, i
       }
     }
     for (const p of seenPlaces) places.set(p, (places.get(p) ?? 0) + 1);
-    sizes.push({ title: u.title || 'Sem título', words: sceneWords });
+    sizes.push({ title: u.title || tr('Sem título'), words: sceneWords });
   }
 
   const sorted = [...sizes].sort((a, b) => b.words - a.words);
